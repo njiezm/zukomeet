@@ -1,0 +1,988 @@
+/*
+ * ZUKO Meet : réunion en direct entre navigateurs (WebRTC, maillage).
+ * Chaque participant a une connexion avec chacun des autres ; le serveur ne fait que
+ * transmettre les messages de mise en relation (requêtes courtes, sans WebSocket).
+ *
+ * Mise en relation de deux navigateurs A et B : celui dont l'identifiant est le plus petit
+ * fait l'offre (« offreur »), l'autre répond. Chaque objet Peer a un identifiant de session
+ * (sid) : un nouveau sid signale une connexion repartie de zéro, les messages destinés à
+ * une ancienne session sont ignorés. Changer de caméra, couper la caméra ou partager
+ * l'écran remplace la piste envoyée sans renégocier.
+ */
+(() => {
+    'use strict';
+
+    const cfg = JSON.parse(document.getElementById('zm-config').textContent);
+    const app = document.getElementById('zm-app');
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+    const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    const rid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+
+    const state = {
+        view: 'prejoin',
+        me: null,
+        token: null,
+        role: 'guest',
+        after: 0,
+        local: null,          // flux caméra + micro
+        screen: null,         // flux du partage d'écran
+        media: { audio: true, video: true, screen: false, hand: false },
+        audioOnly: false,
+        devices: { audioinput: localStorage.getItem('zm-mic') || '', videoinput: localStorage.getItem('zm-cam') || '' },
+        peers: new Map(),     // id -> Peer
+        people: new Map(),    // id -> données publiques
+        waiting: new Map(),
+        outbox: [],
+        syncing: false,
+        timer: null,
+        busyUntil: 0,
+        failures: 0,
+        panel: null,
+        unread: 0,
+        pinned: null,
+        autoPinned: false,
+        layout: 'grid',
+        wakeLock: null,
+    };
+
+    /* ---------- Vues et petits outils ---------- */
+
+    function show(view) {
+        state.view = view;
+        app.dataset.state = view;
+        $$('[data-view]', app).forEach((el) => { el.hidden = el.dataset.view !== view; });
+    }
+
+    let toastTimer = null;
+    function toast(text, action) {
+        const el = $('[data-toast]');
+        el.replaceChildren(document.createTextNode(text));
+        if (action) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-sm btn-zm ms-3';
+            btn.textContent = action.label;
+            btn.addEventListener('click', () => { el.hidden = true; action.run(); });
+            el.append(btn);
+        }
+        el.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.hidden = true; }, action ? 9000 : 3500);
+    }
+
+    function initials(name) {
+        return (name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+    }
+
+    function avatarColor(id) {
+        let h = 0;
+        for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 360;
+        return `hsl(${h} 45% 38%)`;
+    }
+
+    async function api(url, body, extra = {}) {
+        const headers = { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf };
+        if (state.me) {
+            headers['X-Participant'] = state.me;
+            headers['X-Participant-Token'] = state.token;
+        }
+        return fetch(url, { method: 'POST', headers, body: JSON.stringify(body || {}), credentials: 'same-origin', ...extra });
+    }
+
+    /* ---------- Caméra et micro ---------- */
+
+    function audioTrack() { return state.local?.getAudioTracks()[0] || null; }
+    function cameraTrack() { return state.local?.getVideoTracks()[0] || null; }
+    function outgoingVideo() { return state.screen?.getVideoTracks()[0] || (state.media.video ? cameraTrack() : null); }
+
+    function audioConstraints() {
+        return { deviceId: state.devices.audioinput ? { exact: state.devices.audioinput } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    }
+    function videoConstraints() {
+        return {
+            deviceId: state.devices.videoinput ? { exact: state.devices.videoinput } : undefined,
+            width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 },
+        };
+    }
+
+    async function getMedia(wantAudio, wantVideo) {
+        const tries = [[wantAudio, wantVideo], [wantAudio, false], [false, wantVideo]];
+        let lastError = null;
+        for (const [a, v] of tries) {
+            if (!a && !v) continue;
+            try {
+                return await navigator.mediaDevices.getUserMedia({ audio: a ? audioConstraints() : false, video: v ? videoConstraints() : false });
+            } catch (e) {
+                lastError = e;
+                // Appareil choisi introuvable : on réessaie avec celui par défaut.
+                if (e.name === 'OverconstrainedError' || e.name === 'NotFoundError') {
+                    state.devices = { audioinput: '', videoinput: '' };
+                }
+            }
+        }
+        throw lastError || new Error('none');
+    }
+
+    function mediaErrorText(e) {
+        if (!window.isSecureContext) return 'La caméra et le micro demandent une connexion sécurisée (https).';
+        if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) return 'Accès à la caméra ou au micro refusé. Autorisez-le dans la barre d\'adresse (icône cadenas), puis rechargez la page.';
+        if (e && e.name === 'NotFoundError') return 'Aucune caméra ni aucun micro trouvés. Vous pouvez participer pour voir et écouter.';
+        if (e && e.name === 'NotReadableError') return 'La caméra ou le micro sont déjà utilisés par une autre application.';
+        return 'Caméra et micro indisponibles. Vous pouvez participer pour voir et écouter.';
+    }
+
+    async function startPreview() {
+        const err = $('[data-media-error]');
+        err.hidden = true;
+        stopTracks(state.local);
+        state.local = null;
+        if (!navigator.mediaDevices?.getUserMedia) {
+            err.textContent = mediaErrorText(null);
+            err.hidden = false;
+            refreshLocalUi();
+            return;
+        }
+        try {
+            state.local = await getMedia(true, !state.audioOnly && state.media.video);
+            if (!audioTrack()) state.media.audio = false;
+            if (!cameraTrack() && !state.audioOnly && state.media.video) {
+                err.textContent = 'Caméra indisponible : vous participerez avec le micro seulement.';
+                err.hidden = false;
+            }
+        } catch (e) {
+            err.textContent = mediaErrorText(e);
+            err.hidden = false;
+        }
+        const a = audioTrack();
+        if (a) a.enabled = state.media.audio;
+        await fillDevices();
+        watchLevel();
+        refreshLocalUi();
+    }
+
+    function stopTracks(stream) { stream?.getTracks().forEach((t) => t.stop()); }
+
+    async function fillDevices() {
+        if (!navigator.mediaDevices?.enumerateDevices) return;
+        const list = await navigator.mediaDevices.enumerateDevices();
+        for (const kind of ['audioinput', 'videoinput']) {
+            const select = $(`[data-device="${kind}"]`);
+            const current = (kind === 'audioinput' ? audioTrack() : cameraTrack())?.getSettings().deviceId || state.devices[kind];
+            const devices = list.filter((d) => d.kind === kind && d.deviceId);
+            select.replaceChildren(...devices.map((d, i) => {
+                const o = new Option(d.label || (kind === 'audioinput' ? `Micro ${i + 1}` : `Caméra ${i + 1}`), d.deviceId);
+                o.selected = d.deviceId === current;
+                return o;
+            }));
+            select.closest('.zm-devices').hidden = list.every((d) => !d.label);
+            select.disabled = devices.length < 2;
+        }
+    }
+
+    /* Niveau du micro (aperçu) et détection de la personne qui parle (réunion). */
+    let audioCtx = null;
+    const meters = new Map(); // clé -> { analyser, data, el }
+    function ctx() {
+        if (!audioCtx && window.AudioContext) audioCtx = new AudioContext();
+        if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+        return audioCtx;
+    }
+    function meter(key, stream, el) {
+        meters.get(key)?.source.disconnect();
+        meters.delete(key);
+        const c = ctx();
+        if (!c || !stream || !stream.getAudioTracks().length) return;
+        try {
+            const source = c.createMediaStreamSource(stream);
+            const analyser = c.createAnalyser();
+            analyser.fftSize = 512;
+            source.connect(analyser);
+            meters.set(key, { source, analyser, data: new Uint8Array(analyser.fftSize), el, level: 0 });
+        } catch (e) { /* flux sans son */ }
+    }
+    function watchLevel() { meter('preview', state.local, $('[data-level] span')); }
+    setInterval(() => {
+        for (const [key, m] of meters) {
+            m.analyser.getByteTimeDomainData(m.data);
+            let sum = 0;
+            for (const v of m.data) sum += (v - 128) * (v - 128);
+            const level = Math.min(1, Math.sqrt(sum / m.data.length) / 40);
+            m.level = level * 0.6 + m.level * 0.4;
+            if (key === 'preview') {
+                m.el.style.transform = `scaleX(${state.media.audio ? m.level : 0})`;
+            } else if (m.el) {
+                const muted = key === 'local' ? !state.media.audio : !(state.people.get(key)?.media?.audio ?? true);
+                m.el.classList.toggle('is-speaking', !muted && m.level > 0.12);
+            }
+        }
+    }, 150);
+
+    /* ---------- Boutons micro, caméra, écran, main ---------- */
+
+    function refreshLocalUi() {
+        const preview = $('[data-preview]');
+        const cam = cameraTrack();
+        const source = cam ? state.local : null;
+        if (preview.srcObject !== source) preview.srcObject = source;
+        $('[data-preview-off]').hidden = !!cam && state.media.video;
+        $$('[data-toggle]').forEach((btn) => {
+            const what = btn.dataset.toggle;
+            const on = !!state.media[what];
+            btn.setAttribute('aria-pressed', String(on));
+            btn.classList.toggle('is-off', (what === 'audio' || what === 'video') && !on);
+            btn.classList.toggle('is-active', (what === 'screen' || what === 'hand') && on);
+            const icon = btn.querySelector('i');
+            if (what === 'audio') {
+                icon.className = on ? 'fa-solid fa-microphone' : 'fa-solid fa-microphone-slash';
+                btn.title = on ? 'Couper le micro (Ctrl+D)' : 'Activer le micro (Ctrl+D)';
+                btn.disabled = !audioTrack();
+            }
+            if (what === 'video') {
+                icon.className = on ? 'fa-solid fa-video' : 'fa-solid fa-video-slash';
+                btn.title = on ? 'Couper la caméra (Ctrl+E)' : 'Activer la caméra (Ctrl+E)';
+            }
+            if (what === 'screen') {
+                btn.title = on ? 'Arrêter de présenter' : 'Présenter mon écran';
+                btn.hidden = !navigator.mediaDevices?.getDisplayMedia;
+            }
+            if (what === 'hand') btn.title = on ? 'Baisser la main' : 'Lever la main';
+        });
+        updateLocalTile();
+    }
+
+    async function toggle(what) {
+        if (what === 'audio') {
+            const a = audioTrack();
+            if (!a) return;
+            state.media.audio = !state.media.audio;
+            a.enabled = state.media.audio;
+        } else if (what === 'video') {
+            await setCamera(!state.media.video);
+        } else if (what === 'screen') {
+            state.media.screen ? stopScreen() : await startScreen();
+        } else if (what === 'hand') {
+            state.media.hand = !state.media.hand;
+        }
+        refreshLocalUi();
+        kick();
+    }
+
+    /* Couper la caméra l'éteint vraiment (voyant compris) ; la rallumer la redemande. */
+    async function setCamera(on) {
+        if (!on) {
+            state.media.video = false;
+            const cam = cameraTrack();
+            if (cam) { cam.stop(); state.local.removeTrack(cam); }
+            sendVideoToAll();
+            return;
+        }
+        try {
+            const s = await navigator.mediaDevices.getUserMedia({ video: videoConstraints() });
+            const cam = s.getVideoTracks()[0];
+            if (!state.local) state.local = new MediaStream();
+            state.local.addTrack(cam);
+            state.media.video = true;
+            state.audioOnly = false;
+            sendVideoToAll();
+        } catch (e) {
+            toast(mediaErrorText(e));
+        }
+    }
+
+    async function startScreen() {
+        try {
+            state.screen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false });
+        } catch (e) {
+            return; // choix annulé
+        }
+        const track = state.screen.getVideoTracks()[0];
+        if ('contentHint' in track) track.contentHint = 'detail';
+        track.addEventListener('ended', () => { stopScreen(); refreshLocalUi(); kick(); });
+        state.media.screen = true;
+        sendVideoToAll();
+        toast('Vous présentez votre écran à tous les participants.');
+    }
+
+    function stopScreen() {
+        stopTracks(state.screen);
+        state.screen = null;
+        state.media.screen = false;
+        sendVideoToAll();
+    }
+
+    function sendVideoToAll() {
+        for (const peer of state.peers.values()) peer.setVideo(outgoingVideo());
+        applyQuality();
+        updateLocalTile();
+    }
+
+    /* Qualité adaptée au nombre de personnes : chacun envoie son image à chacun des autres. */
+    function applyQuality() {
+        const n = Math.max(1, state.peers.size);
+        const screen = state.media.screen;
+        const bitrate = screen ? (n <= 2 ? 2500000 : 1200000) : [0, 1500000, 900000, 650000, 450000][Math.min(n, 4)];
+        const scale = screen ? 1 : (n <= 2 ? 1 : n === 3 ? 1.5 : 2);
+        for (const peer of state.peers.values()) peer.setQuality(bitrate, scale);
+    }
+
+    /* ---------- Connexion avec un autre participant ---------- */
+
+    class Peer {
+        constructor(id) {
+            this.id = id;
+            this.offerer = state.me < id;
+            this.sid = rid();
+            this.remoteSid = null;
+            this.tile = createTile(id);
+            this.queue = Promise.resolve();
+            this.restarts = 0;
+            this.open();
+            if (!this.offerer) this.send('description', { hello: true });
+        }
+
+        open() {
+            this.remote = new MediaStream();
+            this.pending = [];
+            this.audioSender = null;
+            this.videoSender = null;
+            this.pc = new RTCPeerConnection({ iceServers: cfg.iceServers, bundlePolicy: 'max-bundle' });
+            const pc = this.pc;
+            pc.addEventListener('icecandidate', (e) => { if (e.candidate && pc === this.pc) this.send('candidate', { cand: e.candidate.toJSON() }); });
+            pc.addEventListener('track', (e) => {
+                if (pc !== this.pc) return;
+                this.remote.getTracks().filter((t) => t.kind === e.track.kind).forEach((t) => this.remote.removeTrack(t));
+                this.remote.addTrack(e.track);
+                const video = this.tile.querySelector('video');
+                video.srcObject = this.remote;
+                video.play().catch(() => {});
+                if (e.track.kind === 'audio') meter(this.id, this.remote, this.tile);
+                e.track.addEventListener('unmute', () => updateTile(this.id));
+                e.track.addEventListener('mute', () => updateTile(this.id));
+                updateTile(this.id);
+            });
+            pc.addEventListener('connectionstatechange', () => this.onState(pc));
+            if (this.offerer) {
+                pc.addEventListener('negotiationneeded', () => this.offer(pc));
+                this.audioSender = pc.addTransceiver(audioTrack() || 'audio', { direction: 'sendrecv' }).sender;
+                this.videoSender = pc.addTransceiver(outgoingVideo() || 'video', { direction: 'sendrecv' }).sender;
+            }
+            this.tile.querySelector('.zm-tile-net').hidden = false;
+        }
+
+        /** Repartir de zéro avec ce participant (son navigateur a été rechargé, réseau perdu). */
+        reset(newSid) {
+            try { this.pc.close(); } catch (e) { /* déjà fermée */ }
+            if (newSid) this.sid = rid();
+            this.restarts = 0;
+            this.open();
+        }
+
+        send(type, data) {
+            state.outbox.push({ to: this.id, type, payload: JSON.stringify({ sid: this.sid, for: this.remoteSid, ...data }) });
+            kick(true);
+        }
+
+        async offer(pc) {
+            if (pc !== this.pc || pc.signalingState !== 'stable') return;
+            try {
+                await pc.setLocalDescription();
+                this.send('description', { desc: pc.localDescription.toJSON() });
+            } catch (e) { console.warn('ZUKO Meet : offre impossible', e); }
+        }
+
+        handle(msg) {
+            this.queue = this.queue.then(() => this.process(msg)).catch((e) => console.warn('ZUKO Meet : message ignoré', e));
+        }
+
+        async process(msg) {
+            if (msg.for && msg.for !== this.sid) return; // pour une ancienne session de ce navigateur
+            if (msg.hello) {
+                if (!this.offerer || msg.sid === this.remoteSid) return;
+                const known = this.remoteSid !== null;
+                this.remoteSid = msg.sid;
+                if (known) this.reset(true);
+                return;
+            }
+            if (msg.restart) {
+                if (this.offerer && msg.sid === this.remoteSid) this.pc.restartIce();
+                return;
+            }
+            if (msg.desc) {
+                const desc = msg.desc;
+                if (desc.type === 'offer') {
+                    if (this.offerer) return;
+                    if (this.remoteSid && msg.sid !== this.remoteSid && this.pc.remoteDescription) this.reset(false);
+                    this.remoteSid = msg.sid;
+                    await this.pc.setRemoteDescription(desc);
+                    for (const t of this.pc.getTransceivers()) {
+                        const kind = t.receiver.track?.kind;
+                        if (kind === 'audio' && !this.audioSender) { this.audioSender = t.sender; await t.sender.replaceTrack(audioTrack()); t.direction = 'sendrecv'; }
+                        if (kind === 'video' && !this.videoSender) { this.videoSender = t.sender; await t.sender.replaceTrack(outgoingVideo()); t.direction = 'sendrecv'; }
+                    }
+                    await this.pc.setLocalDescription();
+                    this.send('description', { desc: this.pc.localDescription.toJSON() });
+                } else if (desc.type === 'answer') {
+                    if (!this.offerer || this.pc.signalingState !== 'have-local-offer') return;
+                    this.remoteSid = msg.sid;
+                    await this.pc.setRemoteDescription(desc);
+                }
+                for (const c of this.pending.splice(0)) await this.pc.addIceCandidate(c).catch(() => {});
+                return;
+            }
+            if (msg.cand) {
+                if (msg.sid !== this.remoteSid) return;
+                if (!this.pc.remoteDescription) { this.pending.push(msg.cand); return; }
+                await this.pc.addIceCandidate(msg.cand).catch(() => {});
+            }
+        }
+
+        onState(pc) {
+            if (pc !== this.pc) return;
+            const s = pc.connectionState;
+            this.tile.querySelector('.zm-tile-net').hidden = s === 'connected';
+            if (s === 'connected') { this.restarts = 0; applyQuality(); }
+            if (s === 'failed') {
+                if (!this.offerer) { this.send('description', { restart: true }); return; }
+                if (this.restarts++ < 2) pc.restartIce();
+                else this.reset(true);
+            }
+        }
+
+        setVideo(track) { this.videoSender?.replaceTrack(track).catch(() => {}); }
+
+        async setQuality(maxBitrate, scale) {
+            const sender = this.videoSender;
+            if (!sender?.track || this.pc.connectionState !== 'connected') return;
+            try {
+                const p = sender.getParameters();
+                if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+                p.encodings[0].maxBitrate = maxBitrate;
+                p.encodings[0].scaleResolutionDownBy = scale;
+                await sender.setParameters(p);
+            } catch (e) { /* navigateur sans réglage d'envoi */ }
+        }
+
+        close() {
+            try { this.pc.close(); } catch (e) { /* déjà fermée */ }
+            meters.get(this.id)?.source.disconnect();
+            meters.delete(this.id);
+            this.tile.remove();
+        }
+    }
+
+    /* ---------- Mosaïque ---------- */
+
+    const grid = $('[data-grid]');
+    const template = $('[data-tile-template]');
+
+    function createTile(id) {
+        const tile = template.content.firstElementChild.cloneNode(true);
+        tile.dataset.id = id;
+        tile.style.setProperty('--zm-avatar', avatarColor(id));
+        tile.querySelector('.zm-tile-pin').addEventListener('click', () => pin(state.pinned === id ? null : id, true));
+        tile.addEventListener('dblclick', () => pin(state.pinned === id ? null : id, true));
+        grid.append(tile);
+        layout();
+        return tile;
+    }
+
+    let localTile = null;
+    function updateLocalTile() {
+        if (!localTile) return;
+        const video = localTile.querySelector('video');
+        const track = outgoingVideo();
+        const stream = state.screen || (track ? state.local : null);
+        if (video.srcObject !== stream) video.srcObject = stream;
+        localTile.classList.toggle('is-mirrored', !state.screen);
+        localTile.classList.toggle('no-video', !track);
+        localTile.querySelector('.zm-tile-avatar span').textContent = initials($('[data-name]').value);
+        localTile.querySelector('.zm-tile-name span').textContent = $('[data-name]').value + ' (vous)' + (state.screen ? ' · présente' : '');
+        localTile.querySelector('.zm-muted').hidden = state.media.audio;
+        localTile.querySelector('.zm-hand').hidden = !state.media.hand;
+    }
+
+    function updateTile(id) {
+        const peer = state.peers.get(id);
+        const p = state.people.get(id);
+        if (!peer || !p) return;
+        const tile = peer.tile;
+        const videoTrack = peer.remote.getVideoTracks()[0];
+        const hasVideo = (p.media.video || p.media.screen) && videoTrack && !videoTrack.muted;
+        tile.classList.toggle('no-video', !hasVideo);
+        tile.classList.toggle('is-screen', !!p.media.screen);
+        tile.querySelector('.zm-tile-avatar span').textContent = initials(p.name);
+        tile.querySelector('.zm-tile-name span').textContent = p.name + (p.role === 'host' ? ' · organisateur' : '') + (p.media.screen ? ' · présente' : '');
+        tile.querySelector('.zm-muted').hidden = p.media.audio;
+        tile.querySelector('.zm-hand').hidden = !p.media.hand;
+    }
+
+    function pin(id, manual) {
+        state.pinned = id;
+        state.autoPinned = !manual && id !== null;
+        layout();
+    }
+
+    function layout() {
+        const tiles = $$('.zm-tile', grid);
+        const pinned = state.pinned && tiles.find((t) => t.dataset.id === state.pinned);
+        const speaker = !!pinned && tiles.length > 1;
+        grid.classList.toggle('is-speaker', speaker);
+        tiles.forEach((t) => t.classList.toggle('is-pinned', speaker && t === pinned));
+        grid.dataset.count = String(speaker ? tiles.length - 1 : tiles.length);
+        $('[data-people-count]').textContent = String(state.people.size + 1);
+    }
+
+    /* ---------- Participants, salle d'attente ---------- */
+
+    function syncPeople(list) {
+        const ids = new Set(list.map((p) => p.id));
+        for (const [id, peer] of state.peers) {
+            if (!ids.has(id)) {
+                const name = state.people.get(id)?.name;
+                peer.close();
+                state.peers.delete(id);
+                state.people.delete(id);
+                if (state.pinned === id) pin(null);
+                if (name) toast(`${name} a quitté la réunion.`);
+            }
+        }
+        for (const p of list) {
+            const before = state.people.get(p.id);
+            state.people.set(p.id, p);
+            if (!state.peers.has(p.id)) {
+                state.peers.set(p.id, new Peer(p.id));
+                if (state.view === 'call' && state.joinedAt && Date.now() - state.joinedAt > 3000) toast(`${p.name} a rejoint la réunion.`);
+                applyQuality();
+            }
+            if (before && !before.media.hand && p.media.hand) toast(`${p.name} lève la main.`);
+            updateTile(p.id);
+        }
+        // Quelqu'un présente son écran : il passe en grand (sauf choix contraire).
+        const presenter = list.find((p) => p.media.screen);
+        if (presenter && (!state.pinned || state.autoPinned) && state.pinned !== presenter.id) pin(presenter.id, false);
+        if (!presenter && state.autoPinned) pin(null);
+        layout();
+        renderPeople();
+    }
+
+    function syncWaiting(list) {
+        if (state.role !== 'host') return;
+        for (const p of list) {
+            if (!state.waiting.has(p.id)) {
+                toast(`${p.name} demande à participer.`, { label: 'Faire entrer', run: () => hostAction('admit', p.id) });
+                ping();
+            }
+        }
+        state.waiting = new Map(list.map((p) => [p.id, p]));
+        const count = $('[data-waiting-count]');
+        count.hidden = list.length === 0;
+        count.textContent = String(list.length);
+        renderPeople();
+    }
+
+    function renderPeople() {
+        const box = $('[data-waiting-list]');
+        box.replaceChildren();
+        if (state.waiting.size) {
+            const h = document.createElement('p');
+            h.className = 'small text-uppercase fw-bold text-warning mb-2';
+            h.textContent = 'En attente';
+            box.append(h);
+            for (const p of state.waiting.values()) {
+                const row = personRow(p);
+                row.append(button('Faire entrer', 'btn-zm', () => hostAction('admit', p.id)), button('Refuser', 'btn-outline-light', () => hostAction('refuse', p.id)));
+                box.append(row);
+            }
+        }
+        const list = $('[data-people]');
+        const me = { id: state.me, name: $('[data-name]').value + ' (vous)', role: state.role, media: state.media };
+        list.replaceChildren(...[me, ...state.people.values()].map((p) => {
+            const li = personRow(p, 'li');
+            if (state.role === 'host' && p.id !== state.me) {
+                if (p.media.audio) li.append(iconButton('fa-microphone-slash', `Couper le micro de ${p.name}`, () => hostAction('mute', p.id)));
+                li.append(iconButton('fa-user-xmark', `Retirer ${p.name} de la réunion`, () => {
+                    if (confirm(`Retirer ${p.name} de la réunion ?`)) hostAction('remove', p.id);
+                }));
+            }
+            return li;
+        }));
+    }
+
+    function personRow(p, tag = 'div') {
+        const row = document.createElement(tag);
+        row.className = 'zm-person';
+        const av = document.createElement('span');
+        av.className = 'zm-person-avatar';
+        av.style.background = avatarColor(p.id);
+        av.textContent = initials(p.name);
+        const name = document.createElement('span');
+        name.className = 'zm-person-name';
+        name.textContent = p.name;
+        if (p.role === 'host') {
+            const s = document.createElement('small');
+            s.textContent = 'Organisateur';
+            name.append(s);
+        }
+        row.append(av, name);
+        if (p.media && !p.media.audio) {
+            const i = document.createElement('i');
+            i.className = 'fa-solid fa-microphone-slash text-white-50 me-1';
+            row.append(i);
+        }
+        return row;
+    }
+
+    function button(label, cls, run) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `btn btn-sm ${cls} ms-1`;
+        b.textContent = label;
+        b.addEventListener('click', run);
+        return b;
+    }
+
+    function iconButton(icon, label, run) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-sm btn-link text-white-50';
+        b.title = label;
+        b.innerHTML = `<i class="fa-solid ${icon}"></i><span class="visually-hidden"></span>`;
+        b.querySelector('span').textContent = label;
+        b.addEventListener('click', run);
+        return b;
+    }
+
+    async function hostAction(action, participant, value) {
+        const res = await api(cfg.endpoints.action, { action, participant, value }).catch(() => null);
+        if (!res) return toast('Action impossible : vérifiez votre connexion.');
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            return toast(data.message || 'Action impossible.');
+        }
+        if (action === 'admit' || action === 'refuse') {
+            state.waiting.delete(participant);
+            renderPeople();
+        }
+        if (action === 'mute') toast('Le micro de ce participant a été coupé.');
+        kick();
+    }
+
+    function ping() {
+        const c = ctx();
+        if (!c) return;
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.frequency.value = 880;
+        g.gain.setValueAtTime(0.06, c.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.35);
+        o.connect(g).connect(c.destination);
+        o.start();
+        o.stop(c.currentTime + 0.35);
+    }
+
+    /* ---------- Messages ---------- */
+
+    function addMessage(name, text, mine, at) {
+        const list = $('[data-messages]');
+        const li = document.createElement('li');
+        li.className = mine ? 'is-mine' : '';
+        const head = document.createElement('div');
+        head.className = 'zm-msg-head';
+        head.textContent = `${mine ? 'Vous' : name} · ${new Date(at || Date.now()).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+        const body = document.createElement('div');
+        body.className = 'zm-msg-body';
+        // Liens cliquables, sans jamais interpréter de HTML.
+        text.split(/(https?:\/\/[^\s<]+)/g).forEach((part, i) => {
+            if (i % 2) {
+                const a = document.createElement('a');
+                a.href = part;
+                a.textContent = part;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                body.append(a);
+            } else {
+                body.append(document.createTextNode(part));
+            }
+        });
+        li.append(head, body);
+        list.append(li);
+        list.scrollTop = list.scrollHeight;
+        if (!mine && state.panel !== 'chat') {
+            state.unread++;
+            const badge = $('[data-unread]');
+            badge.hidden = false;
+            badge.textContent = String(state.unread);
+            toast(`${name} : ${text.slice(0, 80)}`, { label: 'Lire', run: () => openPanel('chat') });
+        }
+    }
+
+    function openPanel(which) {
+        const panel = $('[data-panel]');
+        if (state.panel === which) { panel.hidden = true; state.panel = null; return; }
+        state.panel = which;
+        panel.hidden = false;
+        $('[data-panel-title]').textContent = which === 'chat' ? 'Messages' : 'Participants';
+        $$('[data-panel-body]').forEach((b) => { b.hidden = b.dataset.panelBody !== which; });
+        if (which === 'chat') {
+            state.unread = 0;
+            $('[data-unread]').hidden = true;
+            $('[data-chat-input]').focus();
+        }
+    }
+
+    /* ---------- Échanges avec le serveur ---------- */
+
+    function kick(soon) {
+        state.busyUntil = Date.now() + 6000;
+        if (state.syncing) return;
+        clearTimeout(state.timer);
+        state.timer = setTimeout(sync, soon ? 80 : 30);
+    }
+
+    function schedule() {
+        clearTimeout(state.timer);
+        if (!['waiting', 'call'].includes(state.view)) return;
+        const busy = state.outbox.length > 0 || Date.now() < state.busyUntil;
+        const delay = state.view === 'waiting' ? 2000 : busy ? 400 : (document.hidden ? 2500 : 1500);
+        state.timer = setTimeout(sync, delay);
+    }
+
+    async function sync() {
+        if (state.syncing || !state.me) return;
+        state.syncing = true;
+        const signals = state.outbox.splice(0, 60);
+        try {
+            const res = await api(cfg.endpoints.sync, { after: state.after, media: state.media, signals });
+            if (res.status === 401 || res.status === 404) return end('gone');
+            if (!res.ok) throw new Error(String(res.status));
+            const data = await res.json();
+            if (state.failures >= 3) toast('Connexion rétablie.');
+            state.failures = 0;
+            receive(data);
+        } catch (e) {
+            state.outbox.unshift(...signals);
+            if (++state.failures === 3) toast('Connexion instable : nouvelle tentative…');
+        } finally {
+            state.syncing = false;
+            schedule();
+        }
+    }
+
+    function receive(data) {
+        if (data.ended) return end(state.view === 'waiting' ? 'refused' : 'removed');
+        state.role = data.me.role;
+        if (data.me.status === 'admitted' && state.view === 'waiting') enterCall();
+        if (state.view !== 'call') return;
+        syncPeople(data.participants || []);
+        syncWaiting(data.waiting || []);
+        const lobby = $('[data-lobby-switch]');
+        if (lobby && document.activeElement !== lobby) lobby.checked = !!data.lobby;
+        for (const s of data.signals || []) {
+            state.after = Math.max(state.after, s.id);
+            if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
+            if (s.type === 'mute') {
+                if (state.media.audio && audioTrack()) {
+                    state.media.audio = false;
+                    audioTrack().enabled = false;
+                    refreshLocalUi();
+                    toast('L\'organisateur a coupé votre micro. Réactivez-le quand vous voulez parler.');
+                }
+                continue;
+            }
+            if (!s.from) continue;
+            let peer = state.peers.get(s.from);
+            if (!peer) {
+                state.people.set(s.from, { id: s.from, name: s.name || '…', role: 'guest', media: { audio: true, video: true, screen: false, hand: false } });
+                peer = new Peer(s.from);
+                state.peers.set(s.from, peer);
+            }
+            try { peer.handle(JSON.parse(s.payload)); } catch (e) { /* message illisible */ }
+            state.busyUntil = Date.now() + 6000;
+        }
+    }
+
+    /* ---------- Entrer, quitter ---------- */
+
+    async function join(event) {
+        event.preventDefault();
+        const name = $('[data-name]').value.trim();
+        const error = $('[data-join-error]');
+        error.hidden = true;
+        if (!name) {
+            error.textContent = 'Indiquez votre nom pour que les autres vous reconnaissent.';
+            error.hidden = false;
+            $('[data-name]').focus();
+            return;
+        }
+        localStorage.setItem('zm-name', name);
+        const btn = $('[data-join-button]');
+        btn.disabled = true;
+        ctx();
+        try {
+            const res = await api(cfg.endpoints.join, { name, audio_only: state.audioOnly, audio: state.media.audio, video: state.media.video && !!cameraTrack() });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                error.textContent = data.message || (res.status === 419 ? 'La page a expiré : rechargez-la.' : 'Impossible de rejoindre la réunion pour le moment.');
+                error.hidden = false;
+                return;
+            }
+            state.me = data.id;
+            state.token = data.token;
+            state.role = data.role;
+            state.after = data.after || 0;
+            state.media.video = state.media.video && !!cameraTrack();
+            if (data.status === 'waiting') {
+                show('waiting');
+                schedule();
+            } else {
+                enterCall();
+            }
+        } catch (e) {
+            error.textContent = 'Connexion impossible. Vérifiez Internet, puis réessayez.';
+            error.hidden = false;
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function enterCall() {
+        show('call');
+        state.joinedAt = Date.now();
+        meters.get('preview')?.source.disconnect();
+        meters.delete('preview');
+        localTile = createTile(state.me);
+        localTile.classList.add('is-local');
+        localTile.querySelector('video').muted = true;
+        localTile.querySelector('.zm-tile-net').hidden = true;
+        meter('local', state.local, localTile);
+        refreshLocalUi();
+        renderPeople();
+        keepAwake();
+        kick();
+        if (state.role === 'host' && state.people.size === 0) {
+            toast('Vous êtes seul pour l\'instant. Envoyez le lien aux participants.', { label: 'Copier le lien', run: copyLink });
+        }
+    }
+
+    function leave() {
+        if (!state.me) return;
+        fetch(cfg.endpoints.leave, {
+            method: 'POST', keepalive: true,
+            headers: { Accept: 'application/json', 'X-Participant': state.me, 'X-Participant-Token': state.token },
+        }).catch(() => {});
+    }
+
+    function end(reason) {
+        if (state.view === 'ended') return;
+        leave();
+        clearTimeout(state.timer);
+        for (const peer of state.peers.values()) peer.close();
+        state.peers.clear();
+        state.people.clear();
+        stopTracks(state.local);
+        stopTracks(state.screen);
+        state.me = null;
+        state.wakeLock?.release().catch(() => {});
+        const texts = {
+            left: ['Vous avez quitté la réunion', ''],
+            refused: ['Vous n\'avez pas été admis', 'L\'organisateur n\'a pas accepté votre demande de participation.'],
+            removed: ['Vous avez été retiré de la réunion', 'L\'organisateur vous a retiré de cette réunion.'],
+            gone: ['La réunion est terminée', 'Cette réunion n\'est plus disponible.'],
+        }[reason] || ['Vous avez quitté la réunion', ''];
+        $('[data-ended-title]').textContent = texts[0];
+        $('[data-ended-text]').textContent = texts[1];
+        $('[data-rejoin]').hidden = reason === 'refused' || reason === 'removed' || reason === 'gone';
+        show('ended');
+    }
+
+    async function keepAwake() {
+        try { state.wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { /* refusé */ }
+    }
+
+    async function copyLink() {
+        try {
+            await navigator.clipboard.writeText(cfg.url);
+            toast('Lien copié : collez-le dans un message aux participants.');
+        } catch (e) {
+            prompt('Lien de la réunion :', cfg.url);
+        }
+    }
+
+    /* ---------- Branchements ---------- */
+
+    $('[data-join-form]').addEventListener('submit', join);
+    $$('[data-toggle]').forEach((btn) => btn.addEventListener('click', () => toggle(btn.dataset.toggle)));
+    $('[data-audio-only]').addEventListener('change', async (e) => {
+        state.audioOnly = e.target.checked;
+        state.media.video = !state.audioOnly;
+        $$('.zm-prejoin [data-toggle="video"]').forEach((b) => { b.hidden = state.audioOnly; });
+        await startPreview();
+    });
+    $$('[data-device]').forEach((select) => select.addEventListener('change', async () => {
+        state.devices[select.dataset.device] = select.value;
+        localStorage.setItem(select.dataset.device === 'audioinput' ? 'zm-mic' : 'zm-cam', select.value);
+        await startPreview();
+    }));
+    $('[data-name]').addEventListener('input', () => updateLocalTile());
+    $$('[data-leave]').forEach((b) => b.addEventListener('click', () => end('left')));
+    $('[data-rejoin]').addEventListener('click', () => location.reload());
+    $$('[data-open-panel]').forEach((b) => b.addEventListener('click', () => openPanel(b.dataset.openPanel)));
+    $('[data-panel-close]').addEventListener('click', () => { $('[data-panel]').hidden = true; state.panel = null; });
+    $('[data-copy-link]').addEventListener('click', copyLink);
+    if (navigator.share) {
+        const share = $('[data-share-link]');
+        share.hidden = false;
+        share.addEventListener('click', () => navigator.share({ title: cfg.title, text: 'Rejoignez la réunion ZUKO Meet', url: cfg.url }).catch(() => {}));
+    }
+    $('[data-fullscreen]').addEventListener('click', () => {
+        document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
+    });
+    $('[data-toggle-layout]').addEventListener('click', () => {
+        const others = [...state.peers.keys()];
+        pin(state.pinned ? null : (others[0] || null), true);
+    });
+    $('[data-chat-form]').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = $('[data-chat-input]');
+        const text = input.value.trim();
+        if (!text) return;
+        state.outbox.push({ to: null, type: 'chat', payload: text });
+        addMessage('', text, true);
+        input.value = '';
+        kick(true);
+    });
+    $('[data-lobby-switch]')?.addEventListener('change', (e) => {
+        hostAction('lobby', null, e.target.checked);
+        toast(e.target.checked ? 'Salle d\'attente activée : vous ferez entrer chaque invité.' : 'Salle d\'attente désactivée : les invités entrent directement.');
+    });
+    document.addEventListener('keydown', (e) => {
+        if (state.view !== 'call' || !(e.ctrlKey || e.metaKey)) return;
+        if (e.key === 'd') { e.preventDefault(); toggle('audio'); }
+        if (e.key === 'e') { e.preventDefault(); toggle('video'); }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && state.view === 'call') { keepAwake(); kick(); }
+    });
+    window.addEventListener('pagehide', leave);
+    navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (state.view === 'prejoin') fillDevices(); });
+
+    setInterval(() => {
+        const clock = $('[data-clock]');
+        if (clock) clock.textContent = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    }, 1000);
+
+    if (!$('[data-name]').value) $('[data-name]').value = localStorage.getItem('zm-name') || '';
+    const present = cfg.present || [];
+    $('[data-present-hint]').textContent = present.length === 0 ? 'Personne n\'est encore là.'
+        : present.length === 1 ? `${present[0]} est déjà là.`
+            : `${present.slice(0, -1).join(', ')} et ${present[present.length - 1]} sont déjà là.`;
+    if (!window.RTCPeerConnection) {
+        const error = $('[data-join-error]');
+        error.textContent = 'Ce navigateur ne permet pas les appels vidéo. Utilisez Chrome, Edge, Firefox ou Safari récents.';
+        error.hidden = false;
+        $('[data-join-button]').disabled = true;
+    }
+    refreshLocalUi();
+    startPreview();
+})();

@@ -1,0 +1,86 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Str;
+
+class Participant extends Model
+{
+    public const WAITING = 'waiting';
+    public const ADMITTED = 'admitted';
+    public const REFUSED = 'refused';
+    public const LEFT = 'left';
+
+    protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at'];
+
+    protected $hidden = ['token_hash'];
+
+    protected function casts(): array
+    {
+        return ['audio_only' => 'boolean', 'media' => 'array', 'last_seen_at' => 'datetime', 'admitted_at' => 'datetime', 'left_at' => 'datetime'];
+    }
+
+    public function room(): BelongsTo
+    {
+        return $this->belongsTo(Room::class);
+    }
+
+    /** @return array{0: self, 1: string} le participant et son jeton secret (montré une seule fois) */
+    public static function enter(Room $room, string $name, bool $host, bool $audioOnly): array
+    {
+        $token = Str::random(48);
+        $waiting = ! $host && $room->lobby;
+        $participant = static::query()->create([
+            'room_id' => $room->id,
+            'public_id' => (string) Str::uuid(),
+            'token_hash' => hash('sha256', $token),
+            'name' => $name,
+            'role' => $host ? 'host' : 'guest',
+            'status' => $waiting ? self::WAITING : self::ADMITTED,
+            'audio_only' => $audioOnly,
+            'last_seen_at' => now(),
+            'admitted_at' => $waiting ? null : now(),
+        ]);
+
+        return [$participant, $token];
+    }
+
+    public function isHost(): bool
+    {
+        return $this->role === 'host';
+    }
+
+    public function isPresent(): bool
+    {
+        return $this->status === self::ADMITTED && $this->last_seen_at !== null
+            && $this->last_seen_at->gte(now()->subSeconds((int) config('zukomeet.presence_seconds')));
+    }
+
+    /** @return array{audio: bool, video: bool, screen: bool, hand: bool} */
+    public function mediaState(): array
+    {
+        $media = (array) $this->media;
+
+        return [
+            'audio' => (bool) ($media['audio'] ?? true),
+            'video' => (bool) ($media['video'] ?? ! $this->audio_only),
+            'screen' => (bool) ($media['screen'] ?? false),
+            'hand' => (bool) ($media['hand'] ?? false),
+        ];
+    }
+
+    /** Ce que les autres navigateurs voient de ce participant. */
+    public function toPublic(): array
+    {
+        return [
+            'id' => $this->public_id,
+            'name' => $this->name,
+            'role' => $this->role,
+            'status' => $this->status,
+            'audio_only' => $this->audio_only,
+            'media' => $this->mediaState(),
+        ];
+    }
+}

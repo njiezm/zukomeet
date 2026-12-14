@@ -1,0 +1,38 @@
+<?php
+
+/*
+| ZUKO Meet : visio et appels audio de meet.zuko.fr, en direct entre navigateurs (WebRTC).
+| Le serveur ne voit passer ni l'image ni le son : il met les participants en relation
+| (signalisation par requêtes courtes, sans WebSocket, pour l'hébergement mutualisé).
+*/
+
+return [
+    // Personnes au plus dans une salle : chaque participant envoie son image à chacun des autres (maillage).
+    'max_participants' => (int) env('ZUKOMEET_MAX_PARTICIPANTS', 6),
+
+    // Un participant qui ne s'est pas manifesté depuis ce délai a quitté la salle (onglet fermé, réseau coupé).
+    'presence_seconds' => (int) env('ZUKOMEET_PRESENCE_SECONDS', 15),
+
+    // Messages de mise en relation gardés au plus ce délai (chacun lit à partir du dernier vu).
+    'signal_ttl_seconds' => 300,
+
+    // Une salle sans personne depuis ce délai peut être nettoyée (zukomeet:nettoyer).
+    'room_idle_days' => (int) env('ZUKOMEET_ROOM_IDLE_DAYS', 30),
+
+    // Serveurs qui aident deux navigateurs à se trouver (STUN) et relais pour les réseaux qui bloquent (TURN).
+    // TURN facultatif : ZUKOMEET_TURN_URLS (séparées par des virgules), ZUKOMEET_TURN_USERNAME, ZUKOMEET_TURN_CREDENTIAL.
+    'ice' => [
+        'stun' => array_values(array_filter(array_map('trim', explode(',', (string) env('ZUKOMEET_STUN_URLS', 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302'))))),
+        'turn' => array_values(array_filter(array_map('trim', explode(',', (string) env('ZUKOMEET_TURN_URLS', ''))))),
+        'turn_username' => env('ZUKOMEET_TURN_USERNAME'),
+        'turn_credential' => env('ZUKOMEET_TURN_CREDENTIAL'),
+    ],
+
+    // Liaison avec ZUKO : jeton de l'API interne (ZUKO crée les salles des rendez-vous « Visio »)
+    // et clé des liens signés de connexion unique, différente d'APP_KEY.
+    'zuko' => [
+        'url' => rtrim((string) env('ZUKO_URL', 'https://zuko.fr'), '/'),
+        'api_token' => env('ZUKOMEET_API_TOKEN'),
+        'shared_key' => env('ZUKOMEET_SHARED_KEY'),
+    ],
+];

@@ -1,0 +1,206 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Participant;
+use App\Models\Room;
+use App\Models\Signal;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+/**
+ * Mise en relation des navigateurs d'une salle, par requêtes courtes (sans WebSocket) :
+ * chaque navigateur envoie ses messages WebRTC et reçoit ceux qui lui sont destinés,
+ * avec la liste des présents. Identification : en-têtes X-Participant et X-Participant-Token.
+ */
+class RoomSyncController extends Controller
+{
+    private const MAX_SIGNALS_OUT = 200;
+
+    public function sync(Request $request, Room $room): JsonResponse
+    {
+        $me = $this->participant($request, $room);
+        if (in_array($me->status, [Participant::REFUSED, Participant::LEFT], true)) {
+            return response()->json(['me' => $me->toPublic(), 'ended' => true]);
+        }
+
+        $data = $request->validate([
+            'after' => ['nullable', 'integer', 'min:0'],
+            'media' => ['nullable', 'array'],
+            'media.audio' => ['boolean'],
+            'media.video' => ['boolean'],
+            'media.screen' => ['boolean'],
+            'media.hand' => ['boolean'],
+            'signals' => ['nullable', 'array', 'max:60'],
+            'signals.*.to' => ['nullable', 'uuid'],
+            'signals.*.type' => ['required', Rule::in(Signal::TYPES)],
+            'signals.*.payload' => ['required', 'string', 'max:65000'],
+        ]);
+
+        $now = now();
+        $changes = ['last_seen_at' => $now];
+        if (isset($data['media'])) {
+            $changes['media'] = array_intersect_key($data['media'], array_flip(['audio', 'video', 'screen', 'hand'])) + $me->mediaState();
+        }
+        $me->forceFill($changes)->save();
+        if ($room->last_activity_at === null || $room->last_activity_at->lt($now->copy()->subMinute())) {
+            $room->forceFill(['last_activity_at' => $now])->save();
+        }
+
+        $all = $room->participants()->get(['id', 'public_id', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'created_at']);
+        $byPublic = $all->keyBy('public_id');
+        $byId = $all->keyBy('id');
+
+        if ($me->status === Participant::ADMITTED) {
+            $this->store($room, $me, $data['signals'] ?? [], $byPublic);
+        }
+
+        // Qui attend en salle d'attente ne voit pas encore qui est dans la réunion.
+        $present = $me->status !== Participant::ADMITTED ? collect()
+            : $all->filter(fn (Participant $p) => $p->id !== $me->id && $p->isPresent())->values();
+        $waiting = $me->isHost()
+            ? $all->filter(fn (Participant $p) => $p->status === Participant::WAITING
+                && $p->last_seen_at?->gte($now->copy()->subSeconds((int) config('zukomeet.presence_seconds'))))->values()
+            : collect();
+
+        $signals = collect();
+        if ($me->status === Participant::ADMITTED) {
+            $signals = $room->signals()
+                ->where('id', '>', (int) ($data['after'] ?? 0))
+                ->where('from_participant_id', '!=', $me->id)
+                ->where(fn ($q) => $q->where('to_participant_id', $me->id)->orWhereNull('to_participant_id'))
+                ->orderBy('id')->limit(self::MAX_SIGNALS_OUT)
+                ->get(['id', 'from_participant_id', 'type', 'payload', 'created_at']);
+        }
+
+        $this->prune();
+
+        return response()->json([
+            'me' => $me->toPublic(),
+            'participants' => $present->map->toPublic()->all(),
+            'waiting' => $waiting->map->toPublic()->all(),
+            'signals' => $signals->map(fn (Signal $s) => [
+                'id' => $s->id,
+                'from' => $byId[$s->from_participant_id]->public_id ?? null,
+                'name' => $byId[$s->from_participant_id]->name ?? null,
+                'type' => $s->type,
+                'payload' => $s->payload,
+                'at' => $s->created_at?->toIso8601String(),
+            ])->all(),
+            'capacity' => $room->capacity(),
+            'lobby' => $room->lobby,
+        ]);
+    }
+
+    /** Actions de l'organisateur : faire entrer, refuser, retirer, couper un micro, salle d'attente. */
+    public function action(Request $request, Room $room): JsonResponse
+    {
+        $me = $this->participant($request, $room);
+        abort_unless($me->isHost() && $me->status === Participant::ADMITTED, 403);
+
+        $data = $request->validate([
+            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lobby'])],
+            'participant' => ['required_unless:action,lobby', 'nullable', 'uuid'],
+            'value' => ['nullable', 'boolean'],
+        ]);
+
+        if ($data['action'] === 'lobby') {
+            $room->forceFill(['lobby' => (bool) ($data['value'] ?? false)])->save();
+
+            return response()->json(['lobby' => $room->lobby]);
+        }
+
+        $target = $room->participants()->where('public_id', $data['participant'])->firstOrFail();
+        abort_if($target->id === $me->id, 422);
+
+        switch ($data['action']) {
+            case 'admit':
+                if ($target->status !== Participant::WAITING) {
+                    break;
+                }
+                if ($room->isFull()) {
+                    return response()->json(['message' => 'La réunion est complète : retirez quelqu\'un ou attendez un départ.'], 409);
+                }
+                $target->forceFill(['status' => Participant::ADMITTED, 'admitted_at' => now()])->save();
+                break;
+            case 'refuse':
+                if ($target->status === Participant::WAITING) {
+                    $target->forceFill(['status' => Participant::REFUSED, 'left_at' => now()])->save();
+                }
+                break;
+            case 'remove':
+                $target->forceFill(['status' => Participant::REFUSED, 'left_at' => now()])->save();
+                break;
+            case 'mute':
+                Signal::query()->create(['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => $target->id, 'type' => 'mute', 'payload' => '{}']);
+                break;
+        }
+
+        return response()->json(['participant' => $target->fresh()->toPublic()]);
+    }
+
+    /** Départ (bouton « Quitter » ou onglet fermé). */
+    public function leave(Request $request, Room $room): Response
+    {
+        $me = $this->participant($request, $room);
+        if ($me->status !== Participant::REFUSED) {
+            $me->forceFill(['status' => Participant::LEFT, 'left_at' => now()])->save();
+        }
+
+        return response()->noContent();
+    }
+
+    private function participant(Request $request, Room $room): Participant
+    {
+        $id = (string) $request->header('X-Participant');
+        $token = (string) $request->header('X-Participant-Token');
+        $participant = $id === '' || $token === '' ? null
+            : $room->participants()->where('public_id', $id)->first();
+
+        abort_if($participant === null || ! hash_equals($participant->token_hash, hash('sha256', $token)), 401, 'Participant inconnu.');
+
+        return $participant;
+    }
+
+    /** @param  \Illuminate\Support\Collection<string, Participant>  $byPublic */
+    private function store(Room $room, Participant $me, array $signals, $byPublic): void
+    {
+        $rows = [];
+        $now = now();
+        foreach ($signals as $signal) {
+            $type = $signal['type'];
+            $to = isset($signal['to']) ? $byPublic->get($signal['to']) : null;
+
+            if ($type === 'chat') {
+                $text = trim(mb_substr((string) $signal['payload'], 0, 2000));
+                if ($text === '') {
+                    continue;
+                }
+                $rows[] = ['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => null, 'type' => 'chat', 'payload' => $text, 'created_at' => $now];
+
+                continue;
+            }
+            // Messages WebRTC et demandes de l'organisateur : toujours à une personne entrée dans la salle.
+            if ($to === null || $to->id === $me->id || $to->status !== Participant::ADMITTED || ($type === 'mute' && ! $me->isHost())) {
+                continue;
+            }
+            $rows[] = ['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => $to->id, 'type' => $type, 'payload' => $signal['payload'], 'created_at' => $now];
+        }
+
+        if ($rows !== []) {
+            Signal::query()->insert($rows);
+        }
+    }
+
+    /** Messages de mise en relation trop anciens : effacés de temps en temps, sans tâche planifiée. */
+    private function prune(): void
+    {
+        if (random_int(1, 50) === 1) {
+            DB::table('signals')->where('created_at', '<', now()->subSeconds((int) config('zukomeet.signal_ttl_seconds')))->delete();
+        }
+    }
+}
