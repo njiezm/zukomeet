@@ -45,4 +45,21 @@ return [
         'api_token' => env('ZUKOMEET_API_TOKEN'),
         'shared_key' => env('ZUKOMEET_SHARED_KEY'),
     ],
+
+    // Sauvegarde quotidienne de la base (zukomeet:sauvegarder) : pg_dump → gzip → chiffré avec APP_KEY.
+    // Relecture : zukomeet:restaurer. Garder une copie d'APP_KEY hors du serveur : sans elle, rien ne se relit.
+    'backup' => [
+        // Dossier hors du web. Production conseillée : /home/<compte>/backups/zukomeet (« ~/ » accepté).
+        'path' => env('ZUKOMEET_BACKUP_PATH') ?: storage_path('app/backups'),
+        'name' => 'zukomeet',
+        'time' => env('ZUKOMEET_BACKUP_TIME', '03:15'),
+        'timezone' => env('ZUKOMEET_BACKUP_TIMEZONE', 'Europe/Paris'),
+        'keep_days' => (int) env('ZUKOMEET_BACKUP_KEEP_DAYS', 14),
+        // Connexion à sauvegarder (vide : celle par défaut).
+        'connection' => env('ZUKOMEET_BACKUP_DB_CONNECTION'),
+        // Chemin de pg_dump si besoin (o2switch : /usr/bin/pg_dump) et durée maximale, en secondes.
+        'pg_dump' => env('ZUKOMEET_BACKUP_PG_DUMP', 'pg_dump'),
+        'timeout' => (int) env('ZUKOMEET_BACKUP_TIMEOUT', 900),
+        'min_dump_bytes' => 1024,
+    ],
 ];
