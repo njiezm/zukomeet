@@ -3,7 +3,8 @@
 ZUKO est déjà sur ce compte o2switch (`~/zuko.fr/panel-njiezm`). ZUKO Meet s'installe à côté, sur le même compte,
 dans son propre dossier et avec sa propre base. Compter une heure, propagation du certificat comprise.
 
-Ordre : sous-domaine → https → base PostgreSQL → code → `.env` → migrations → test seul → branchement ZUKO → test de bout en bout.
+Ordre : sous-domaine → https → base PostgreSQL → code → `.env` → migrations → **cron** → test seul → branchement ZUKO →
+test de bout en bout → relais TURN (Metered) → sauvegarde et santé.
 
 ---
 
@@ -129,9 +130,20 @@ ZUKO_URL=https://zuko.fr
 ZUKOMEET_API_TOKEN=<1er secret>
 ZUKOMEET_SHARED_KEY=<2e secret>
 ZUKOMEET_MAX_PARTICIPANTS=6
+
+# Relais TURN (étape 13)
+ZUKOMEET_TURN_METERED_DOMAIN=zukomeet.metered.live
+ZUKOMEET_TURN_METERED_API_KEY=<votre clé>
+
+# Sauvegarde (étape 15)
+ZUKOMEET_BACKUP_PATH=/home/<utilisateur>/backups/zukomeet
+ZUKOMEET_BACKUP_PG_DUMP=/usr/bin/pg_dump
 ```
 
 `APP_URL` doit être exact : c'est lui qui fabrique les liens des salles envoyés aux clients.
+
+**Copier `APP_KEY` en lieu sûr** (gestionnaire de mots de passe), hors du serveur : les sauvegardes sont chiffrées avec
+elle. Sans elle, aucune sauvegarde ne se relit.
 
 ## 9. Base et caches
 
@@ -142,6 +154,32 @@ ZUKOMEET_MAX_PARTICIPANTS=6
 /usr/local/bin/php artisan view:cache
 chmod -R u+rwX storage bootstrap/cache
 ```
+
+### Cron (obligatoire)
+
+cPanel → **Tâches Cron** → « Ajouter une nouvelle tâche Cron » → réglage commun **Une fois par minute** (`* * * * *`),
+commande :
+
+```
+cd ~/meet.zuko.fr && /usr/local/bin/php artisan schedule:run >> /dev/null 2>&1
+```
+
+Toujours `/usr/local/bin/php`, jamais `php` seul (binaire CGI chez o2switch : la tâche ne ferait rien, sans erreur).
+Sans ce cron, ZUKO Meet fonctionne pour les appels, mais :
+
+- ZUKO n'apprend jamais la fin des réunions ni le départ de qui a fermé son onglet ;
+- les évènements que ZUKO n'a pas reçus du premier coup ne sont jamais renvoyés ;
+- aucune sauvegarde n'est faite ;
+- la santé (`/api/v1/health`) passe au rouge au bout de 10 minutes, et ZUKO vous alerte par e-mail.
+
+Vérification :
+
+```bash
+cd ~/meet.zuko.fr && /usr/local/bin/php -v && /usr/local/bin/php artisan schedule:list
+```
+
+`php -v` doit afficher `(cli)`. La liste doit contenir `zukomeet:battement` et `zukomeet:evenements` (chaque minute),
+`zukomeet:sauvegarder` (chaque jour à 03:15, heure de Paris) et `zukomeet:nettoyer` (chaque jour).
 
 ## 10. Premier test, ZUKO Meet seul
 
@@ -188,30 +226,92 @@ Ce que ça change dans ZUKO :
 3. L'e-mail reçu contient `https://meet.zuko.fr/...`.
 4. Ouvrir ce lien sur le téléphone (en invité) → salle d'attente.
 5. Dans ZUKO, **Rejoindre** sur le rendez-vous → on arrive en organisateur → faire entrer l'invité.
+6. **Quitter** côté organisateur : écran de fin avec la durée, les participants et les liens de ZUKO ; côté invité,
+   « Merci, la réunion est terminée ».
 
-## 13. Relais TURN (recommandé avant d'ouvrir aux clients)
+## 13. Relais TURN avec Metered (recommandé avant d'ouvrir aux clients)
 
-Sans relais, 10 à 15 % des appels peuvent échouer sur les réseaux d'entreprise stricts. Pour commencer, un relais gratuit :
-créer un compte sur Open Relay (Metered), récupérer les adresses et identifiants, puis dans le `.env` de ZUKO Meet :
+Sans relais, 10 à 15 % des appels peuvent échouer sur les réseaux d'entreprise stricts ou certains réseaux 4G. Metered
+(« Open Relay ») offre 20 Go de relais par mois gratuitement, largement assez pour commencer.
 
-```dotenv
-ZUKOMEET_TURN_URLS=turn:<serveur>:80,turn:<serveur>:443,turns:<serveur>:443?transport=tcp
-ZUKOMEET_TURN_USERNAME=<identifiant>
-ZUKOMEET_TURN_CREDENTIAL=<mot de passe>
+1. Ouvrir <https://dashboard.metered.ca/signup> et créer un compte gratuit (adresse e-mail, mot de passe).
+2. À la création, Metered demande un **nom d'application** : il donne l'adresse de l'application,
+   `<nom>.metered.live`. Pour ZUKO, c'est **`zukomeet.metered.live`** (déjà créé).
+3. Dans le tableau de bord : menu **TURN Server**. Si aucun identifiant n'existe, **Add Credential** (nom libre, par
+   exemple « meet.zuko.fr »).
+4. Sur la ligne de cet identifiant : **Show API Key** → copier la clé affichée.
+5. Dans le `.env` de ZUKO Meet :
+
+   ```dotenv
+   ZUKOMEET_TURN_METERED_DOMAIN=zukomeet.metered.live
+   ZUKOMEET_TURN_METERED_API_KEY=<votre clé>
+   ```
+
+6. `/usr/local/bin/php artisan config:cache`.
+
+Fonctionnement : le serveur demande la liste des relais à Metered
+(`https://zukomeet.metered.live/api/v1/turn/credentials?apiKey=…`), la garde 4 heures (`ZUKOMEET_TURN_METERED_CACHE_HOURS`)
+et la donne aux navigateurs. Si Metered ne répond pas, ZUKO Meet utilise le relais fixe (`ZUKOMEET_TURN_URLS`, s'il est
+renseigné) puis la connexion directe seule, sans jamais afficher d'erreur ; l'incident est noté dans
+`storage/logs/laravel.log` et un nouvel essai a lieu 5 minutes plus tard.
+
+Vérification :
+
+- la santé (étape 16) affiche `"turn": "metered"` ;
+- ouvrir `https://meet.zuko.fr/test` : la ligne « Relais disponible » doit être verte.
+
+Relais fixe (autre fournisseur, coturn) : `ZUKOMEET_TURN_URLS`, `ZUKOMEET_TURN_USERNAME`, `ZUKOMEET_TURN_CREDENTIAL`.
+Metered, s'il est renseigné, passe avant.
+
+## 14. Page « Tester mon matériel »
+
+`https://meet.zuko.fr/test` vérifie la caméra, le micro (barre qui bouge), le haut-parleur (son de test) et la connexion
+(relais disponible ou non). Elle est proposée sur l'accueil et sous le bouton « Participer ». À envoyer à un client qui
+n'arrive pas à se connecter.
+
+## 15. Sauvegarde quotidienne
+
+Chaque jour à 03:15 (heure de Paris), `zukomeet:sauvegarder` fait une copie de la base : `pg_dump` → compressée →
+chiffrée avec `APP_KEY`, dans `ZUKOMEET_BACKUP_PATH`, gardée 14 jours (`ZUKOMEET_BACKUP_KEEP_DAYS`). Mot de passe de
+la base jamais en ligne de commande, dossier en 700, fichiers en 600, refus d'un dossier accessible depuis le web.
+
+```bash
+which pg_dump && pg_dump --version     # mettre ce chemin dans ZUKOMEET_BACKUP_PG_DUMP (souvent /usr/bin/pg_dump)
+mkdir -p ~/backups/zukomeet && chmod 700 ~/backups/zukomeet
+cd ~/meet.zuko.fr && /usr/local/bin/php artisan config:cache
+/usr/local/bin/php artisan zukomeet:sauvegarder      # première sauvegarde, à la main
+ls -lh ~/backups/zukomeet                            # zukomeet-AAAA-MM-JJ-HHMMSS.dump.gz.enc et .json
 ```
 
-et relancer `/usr/local/bin/php artisan config:cache`.
+Relire une sauvegarde (toujours d'abord dans une base vide, jamais directement en production) :
 
-## 14. Cron (facultatif)
-
-cPanel → **Tâches Cron** :
-
+```bash
+/usr/local/bin/php artisan zukomeet:restaurer                     # la plus récente ; ou : zukomeet:restaurer <fichier>
+# → écrit un fichier .dump vérifié (empreinte du manifeste) à côté de la sauvegarde
+pg_restore --list ~/backups/zukomeet/zukomeet-….dump | head
+PGPASSWORD='…' pg_restore --host=localhost --username=<utilisateur> --dbname=<base_vide> \
+  --no-owner --no-privileges --exit-on-error ~/backups/zukomeet/zukomeet-….dump
+rm ~/backups/zukomeet/zukomeet-….dump                              # le fichier en clair, une fois fini
 ```
-* * * * * cd ~/meet.zuko.fr && /usr/local/bin/php artisan schedule:run >> /dev/null 2>&1
+
+« Déchiffrement impossible » : la sauvegarde a été faite avec une autre `APP_KEY`. Reprendre la clé copiée en lieu sûr.
+
+## 16. Vérifier la santé
+
+```bash
+curl -s -H "Authorization: Bearer <1er secret>" https://meet.zuko.fr/api/v1/health
 ```
 
-Il lance `zukomeet:nettoyer` une fois par jour (salles inactives depuis 30 jours). Sans lui, les vieux messages de mise
-en relation sont quand même effacés au fil de l'eau.
+Réponse attendue une fois le cron en route et la première sauvegarde faite :
+
+```json
+{"ok": true, "app": "zukomeet", "db": true, "scheduler_last_run_at": "…", "backup_last_at": "…",
+ "backup_age_hours": 0.2, "turn": "metered", "outbox_pending": 0, "rooms_active": 0, …}
+```
+
+`ok` vaut `false` si la base ne répond pas, si le cron n'est pas passé depuis 10 minutes, ou s'il n'y a pas de
+sauvegarde de moins de 36 heures. ZUKO interroge cette adresse et prévient par e-mail après 3 échecs.
+`outbox_pending` : évènements que ZUKO n'a pas encore reçus (renvoyés chaque minute, 10 essais).
 
 ## Mettre à jour plus tard
 
@@ -229,5 +329,9 @@ cd ~/meet.zuko.fr && git pull && /usr/local/bin/php $(which composer) install --
 | Erreur 500 | `storage/logs/laravel.log` ; souvent `.env` (base) ou droits sur `storage` |
 | « Ce lien de connexion a expiré » depuis ZUKO | `ZUKOMEET_SHARED_KEY` différente entre les deux `.env`, ou `config:cache` oublié d'un côté, ou horloge |
 | Les rendez-vous Visio n'ont pas de lien | `ZUKOMEET_API_TOKEN` différent, ou ZUKO n'arrive pas à joindre meet.zuko.fr : `storage/logs` de ZUKO (« ZUKO → ZUKO Meet ») |
-| Les participants se voient en wifi mais pas en 4G | Relais TURN manquant (étape 13) |
+| Les participants se voient en wifi mais pas en 4G | Relais TURN manquant (étape 13) ; `/test` le dit (« Relais disponible ») |
+| Santé : `"turn": "static"` ou `"none"` alors que Metered est renseigné | Clé ou domaine faux, ou Metered injoignable : `storage/logs/laravel.log` (« Metered ») ; `config:cache` oublié |
+| Santé : `scheduler_last_run_at` vide ou ancien | Cron absent, ou `php` au lieu de `/usr/local/bin/php` (étape 9, « Cron ») |
+| Santé : `backup_last_at` vide | Première sauvegarde pas encore faite, ou en échec : lancer `zukomeet:sauvegarder` à la main et lire le message |
+| ZUKO ne voit pas la fin des réunions | Cron absent ; ou `outbox_pending` élevé : ZUKO injoignable ou jeton différent (`storage/logs/laravel.log`, « ZUKO Meet → ZUKO ») |
 | Requêtes `/api/salle/.../sync` refusées (403, 429) | Pare-feu applicatif d'o2switch : demander au support d'autoriser ces requêtes fréquentes pour meet.zuko.fr |
