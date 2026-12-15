@@ -16,13 +16,13 @@ class Participant extends Model
     // Réunion terminée pour tous par l'organisateur.
     public const ENDED = 'ended';
 
-    protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at', 'zuko_user_id', 'left_event_at'];
+    protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at', 'zuko_user_id', 'left_event_at', 'captions_consent', 'captions_consent_at'];
 
     protected $hidden = ['token_hash'];
 
     protected function casts(): array
     {
-        return ['audio_only' => 'boolean', 'media' => 'array', 'last_seen_at' => 'datetime', 'admitted_at' => 'datetime', 'left_at' => 'datetime', 'left_event_at' => 'datetime'];
+        return ['audio_only' => 'boolean', 'media' => 'array', 'last_seen_at' => 'datetime', 'admitted_at' => 'datetime', 'left_at' => 'datetime', 'left_event_at' => 'datetime', 'captions_consent' => 'boolean', 'captions_consent_at' => 'datetime'];
     }
 
     public function room(): BelongsTo
@@ -101,6 +101,8 @@ class Participant extends Model
             'status' => $this->status,
             'audio_only' => $this->audio_only,
             'media' => $this->mediaState(),
+            // Sous-titres : true = sa voix est transcrite (accord donné), false = refus, null = pas répondu.
+            'captions' => $this->captions_consent,
         ];
     }
 }

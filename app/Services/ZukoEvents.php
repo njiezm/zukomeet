@@ -62,24 +62,47 @@ class ZukoEvents
     }
 
     /**
-     * Sous-titres de la réunion (interface à venir) : envoyés seulement si tous les participants ont accepté.
+     * Compte rendu des sous-titres (contrat § 2, « transcript.saved ») : seulement les lignes des participants
+     * qui ont accepté. Champs ajoutés en v3, sans rien retirer : segments[].zuko_user_id, truncated, et ce que
+     * l'appelant passe dans $extra (source, consented, declined).
      *
-     * @param  list<array{at: string, speaker: string, role: string, text: string}>  $segments
+     * @param  list<array{at: string, speaker: string, role: string, text: string, zuko_user_id?: ?int}>  $segments
      */
-    public function transcriptSaved(Room $room, string $language, array $segments): ?OutboxEvent
+    public function transcriptSaved(Room $room, string $language, array $segments, array $extra = []): ?OutboxEvent
     {
         $kept = [];
         $length = 0;
+        $truncated = false;
         foreach ($segments as $segment) {
             $text = (string) ($segment['text'] ?? '');
             $length += mb_strlen($text) + mb_strlen((string) ($segment['speaker'] ?? ''));
             if ($length > self::TRANSCRIPT_MAX) {
+                $truncated = true;
                 break;
             }
-            $kept[] = ['at' => (string) ($segment['at'] ?? ''), 'speaker' => (string) ($segment['speaker'] ?? ''), 'role' => (string) ($segment['role'] ?? 'guest'), 'text' => $text];
+            $kept[] = [
+                'at' => (string) ($segment['at'] ?? ''),
+                'speaker' => (string) ($segment['speaker'] ?? ''),
+                'role' => (string) ($segment['role'] ?? 'guest'),
+                'text' => $text,
+                'zuko_user_id' => isset($segment['zuko_user_id']) ? (int) $segment['zuko_user_id'] : null,
+            ];
         }
 
-        return $this->emit($room, 'transcript.saved', null, ['language' => $language, 'segments' => $kept]);
+        return $this->emit($room, 'transcript.saved', null, ['language' => $language, 'segments' => $kept, 'truncated' => $truncated] + $extra);
+    }
+
+    /** Copie du compte rendu dans la file d'envoi : texte effacé (après réception par ZUKO, ou après 7 jours). */
+    public static function redactTranscript(OutboxEvent $row): void
+    {
+        $body = $row->body();
+        if (($body['event'] ?? null) !== 'transcript.saved') {
+            return;
+        }
+        $body['data']['segments'] = [];
+        $body['data']['consented'] = [];
+        $body['data']['redacted'] = true;
+        $row->forceFill(['payload' => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)])->save();
     }
 
     /** Range l'évènement puis tente l'envoi. Rien pour une salle qui n'est pas liée à ZUKO. */
@@ -138,6 +161,10 @@ class ZukoEvents
                     ->withBody($row->payload, 'application/json')->post($row->url);
                 if ($response->successful() && $response->json('ok') === true) {
                     $row->forceFill(['sent_at' => now(), 'attempts' => $row->attempts + 1, 'last_error' => null])->save();
+                    // Reçu par ZUKO : le texte des sous-titres ne reste pas dans ZUKO Meet.
+                    if ($row->event === 'transcript.saved') {
+                        self::redactTranscript($row);
+                    }
 
                     return true;
                 }

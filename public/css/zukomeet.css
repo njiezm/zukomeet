@@ -220,6 +220,16 @@
 .zm-file-meta { display: block; font-size: .75rem; color: #6b7a90; }
 [data-file-status].is-error { color: #a1261b; }
 
+/* Sous-titres */
+.zm-stage { position: relative; }
+.zm-captions { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(92%, 860px); z-index: 5; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.zm-captions[hidden] { display: none; }
+.zm-caption { align-self: center; max-width: 100%; padding: 6px 14px; border-radius: 8px; background: rgba(0, 0, 0, .78); color: #fff; font-size: 1.05rem; line-height: 1.4; text-align: center; }
+.zm-caption strong { color: var(--zm-yellow); font-weight: 700; margin-right: .35rem; }
+.zm-caption.is-interim { opacity: .75; font-style: italic; }
+.zm-cc { color: #9fd3ff; }
+.zm-flat.is-active { color: var(--zm-yellow); }
+
 /* Réglages */
 .zm-settings-title { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 800; color: #6b7a90; margin: .4rem 0 .6rem; }
 .zm-settings .form-check + p { margin: .3rem 0 1.2rem; }

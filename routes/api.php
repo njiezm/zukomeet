@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\CaptionsController;
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\PollController;
 use App\Http\Controllers\Api\RoomFileController;
@@ -20,6 +21,7 @@ Route::middleware('throttle:meet-sync')->prefix('salle/{room}')->group(function 
 // Fonctions de la réunion qui ne passent pas par chaque échange (sondage…) : même identification, rythme à part.
 Route::middleware('throttle:meet-actions')->prefix('salle/{room}')->group(function () {
     Route::post('sondage', PollController::class);
+    Route::post('sous-titres', CaptionsController::class);
     Route::get('fichiers', [RoomFileController::class, 'index']);
     Route::get('fichiers/{file}', [RoomFileController::class, 'show'])->whereUuid('file');
     Route::delete('fichiers/{file}', [RoomFileController::class, 'destroy'])->whereUuid('file');

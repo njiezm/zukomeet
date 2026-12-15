@@ -9,6 +9,7 @@ use App\Models\Room;
 use App\Models\Signal;
 use App\Services\MeetingLifecycle;
 use App\Services\MeetingNotes;
+use App\Services\MeetingTranscript;
 use App\Services\ZukoEvents;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -75,7 +76,7 @@ class RoomSyncController extends Controller
             $room->forceFill(['last_activity_at' => $now])->save();
         }
 
-        $all = $room->participants()->get(['id', 'public_id', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'created_at']);
+        $all = $room->participants()->get(['id', 'public_id', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'created_at', 'captions_consent']);
         $byPublic = $all->keyBy('public_id');
         $byId = $all->keyBy('id');
 
@@ -117,6 +118,7 @@ class RoomSyncController extends Controller
             ])->all(),
             'capacity' => $room->capacity(),
             'lobby' => $room->hasLobby(),
+            'captions' => (bool) $room->captions_enabled,
         ]);
     }
 
@@ -127,8 +129,8 @@ class RoomSyncController extends Controller
         abort_unless($me->isOrganizer() && $me->status === Participant::ADMITTED, 403);
 
         $data = $request->validate([
-            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lower', 'lobby', 'push', 'end'])],
-            'participant' => ['required_unless:action,lobby,push,end,lower', 'nullable', 'uuid'],
+            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lower', 'lobby', 'push', 'end', 'captions'])],
+            'participant' => ['required_unless:action,lobby,push,end,lower,captions', 'nullable', 'uuid'],
             'value' => ['nullable', 'boolean'],
             'index' => ['required_if:action,push', 'nullable', 'integer', 'min:0'],
         ]);
@@ -153,6 +155,12 @@ class RoomSyncController extends Controller
 
         if ($data['action'] === 'lower') {
             return $this->lowerHands($room, $me, $data['participant'] ?? null);
+        }
+
+        if ($data['action'] === 'captions') {
+            app(MeetingTranscript::class)->setEnabled($room, (bool) ($data['value'] ?? false));
+
+            return response()->json(['captions' => (bool) $room->captions_enabled]);
         }
 
         $target = $room->participants()->where('public_id', $data['participant'])->firstOrFail();
@@ -294,12 +302,23 @@ class RoomSyncController extends Controller
         $rows = [];
         $now = now();
         $reactions = 0;
+        $transcript = app(MeetingTranscript::class);
         foreach ($signals as $signal) {
             $type = $signal['type'];
             $to = isset($signal['to']) ? $byPublic->get($signal['to']) : null;
 
             // Liens montrés aux invités, mains baissées, sondages : créés par le serveur seulement.
             if (in_array($type, Signal::SERVER_ONLY, true)) {
+                continue;
+            }
+            // Sous-titres : seulement d'un participant qui a accepté, quand l'organisateur les a activés.
+            if ($type === 'caption') {
+                $text = trim(preg_replace('/\s+/u', ' ', mb_substr((string) $signal['payload'], 0, MeetingTranscript::LINE_MAX)) ?? '');
+                if ($text !== '' && $transcript->accepts($room, $me)) {
+                    $rows[] = ['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => null, 'type' => 'caption', 'payload' => $text, 'created_at' => $now];
+                    $transcript->keep($room, $me, $text);
+                }
+
                 continue;
             }
             // Réaction rapide : à tous, seulement une des réactions prévues, quelques-unes par échange.

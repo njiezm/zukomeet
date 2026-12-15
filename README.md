@@ -13,6 +13,9 @@ Visio et appels audio de ZUKO, directement dans le navigateur, sans abonnement �
   direct, clôture ; effacé à la fin de la réunion.
 - Fichiers partagés entre participants entrés (20 Mo par fichier, programmes et scripts refusés), rangés hors du web
   et effacés à la fin de la réunion (24 h au plus).
+- Sous-titres en direct (français) et compte rendu : activés par l'organisateur, avec l'accord de chaque personne
+  pour sa propre voix ; transcription faite par le navigateur (Chrome, Edge). Pour une salle liée à ZUKO, le texte est
+  envoyé à ZUKO à la fin (`transcript.saved`) qui en fait le résumé, puis effacé ici.
 - Salle d'attente : l'organisateur fait entrer ou refuse chaque invité. Il peut aussi couper un micro, retirer quelqu'un
   ou terminer la réunion pour tous.
 - Co-organisateurs (équipe ZUKO) : mêmes droits que l'organisateur, sans passer par la salle d'attente.
@@ -58,7 +61,7 @@ Contrat complet : `docs/CONTRAT-ZUKO.md` (avec les précisions propres à ZUKO M
   - `GET /api/v1/rooms/{code}` donne les personnes présentes et celles qui attendent.
   - `GET /api/v1/health` : état de la base, du cron, de la dernière sauvegarde, du relais et des évènements en attente.
 - **Évènements vers ZUKO** (salles dont `external_ref` commence par `zuko-`) : `participant.waiting`,
-  `participant.joined`, `participant.left`, `room.ended`, `notes.saved` (et `transcript.saved`, prêt dans le code).
+  `participant.joined`, `participant.left`, `room.ended`, `notes.saved`, `transcript.saved` (compte rendu, si les sous-titres ont été activés).
   Envoyés tout de suite ; en cas d'échec, renvoyés par le cron (10 essais). Fin de réunion : « Quitter » du dernier
   présent, « Terminer pour tous », ou plus personne depuis 2 minutes.
 
@@ -91,6 +94,7 @@ Commandes :
 - `php artisan zukomeet:evenements` constate départs et fins de réunion, renvoie les évènements en attente.
 - `php artisan zukomeet:nettoyer` supprime les salles inactives depuis 30 jours, les vieux messages et les vieux évènements.
 - `php artisan zukomeet:fichiers` supprime les fichiers de réunion de plus de 24 h (chaque heure, par le cron).
+- `php artisan zukomeet:transcriptions` efface les sous-titres et comptes rendus de plus de 7 jours (chaque heure).
 
 ## Tests
 

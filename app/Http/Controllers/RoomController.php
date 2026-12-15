@@ -62,6 +62,8 @@ class RoomController extends Controller
                 'present' => $room->present()->orderBy('admitted_at')->limit(6)->pluck('name')->all(),
                 'iceServers' => app(IceServers::class)->forBrowsers(),
                 'files' => ['enabled' => (bool) config('zukomeet.files.enabled'), 'max_mb' => (int) config('zukomeet.files.max_mb')],
+                // Compte rendu envoyé à ZUKO (salles liées à ZUKO) ; sinon, sous-titres en direct seulement.
+                'transcript' => $room->sendsEvents(),
                 // Liens de ZUKO : seulement pour l'organisateur et l'équipe (jamais envoyés aux invités).
                 'actions' => $organizer ? $room->organizerActions() : [],
                 'endpoints' => [
@@ -72,6 +74,7 @@ class RoomController extends Controller
                     'notes' => url('/api/salle/'.$room->code.'/notes'),
                     'poll' => url('/api/salle/'.$room->code.'/sondage'),
                     'files' => url('/api/salle/'.$room->code.'/fichiers'),
+                    'captions' => url('/api/salle/'.$room->code.'/sous-titres'),
                 ],
             ],
         ]);

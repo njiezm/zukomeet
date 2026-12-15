@@ -8,11 +8,11 @@ use Illuminate\Support\Str;
 
 class Room extends Model
 {
-    protected $fillable = ['code', 'title', 'host_zuko_user_id', 'host_name', 'lobby', 'max_participants', 'starts_at', 'external_ref', 'created_via', 'last_activity_at', 'session_started_at', 'slug', 'kind', 'cohost_zuko_user_ids', 'actions', 'events_url', 'notes', 'notes_author', 'notes_updated_at', 'notes_sent_hash'];
+    protected $fillable = ['code', 'title', 'host_zuko_user_id', 'host_name', 'lobby', 'max_participants', 'starts_at', 'external_ref', 'created_via', 'last_activity_at', 'session_started_at', 'slug', 'kind', 'cohost_zuko_user_ids', 'actions', 'events_url', 'notes', 'notes_author', 'notes_updated_at', 'notes_sent_hash', 'captions_enabled'];
 
     protected function casts(): array
     {
-        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime', 'session_started_at' => 'datetime', 'cohost_zuko_user_ids' => 'array', 'actions' => 'array', 'notes_updated_at' => 'datetime'];
+        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime', 'session_started_at' => 'datetime', 'cohost_zuko_user_ids' => 'array', 'actions' => 'array', 'notes_updated_at' => 'datetime', 'captions_enabled' => 'boolean'];
     }
 
     public function getRouteKeyName(): string

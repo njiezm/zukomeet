@@ -307,6 +307,8 @@
             state.media.hand = !state.media.hand;
         }
         refreshLocalUi();
+        updateRecognition();
+        refreshCaptionsUi();
         kick();
     }
 
@@ -1252,6 +1254,229 @@
         renderFiles();
     }
 
+    /* ---------- Sous-titres et compte rendu ---------- */
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const captions = {
+        enabled: false,        // activés par l'organisateur
+        consent: null,         // mon accord (vu par le serveur) : true, false ou null
+        asking: false,
+        show: localStorage.getItem('zm-captions-show') !== '0',
+        rec: null,
+        wanted: false,
+        quickEnds: 0,
+        startedAt: 0,
+        unsupported: !SpeechRec,
+        lines: [],
+        interim: '',
+    };
+
+    /** État reçu à chaque échange : sous-titres activés ou non, et mon accord. */
+    function syncCaptions(enabled, consent) {
+        const changed = enabled !== captions.enabled;
+        captions.enabled = enabled;
+        if (!captions.asking) captions.consent = consent ?? null;
+        if (changed) {
+            if (enabled) {
+                if (captions.unsupported) {
+                    toast('L\'organisateur a activé les sous-titres. Sous-titres indisponibles dans ce navigateur : votre voix ne sera pas transcrite, mais vous pouvez lire ceux des autres.');
+                } else if (captions.consent === null) {
+                    askConsent();
+                }
+            } else {
+                hideConsent();
+                captions.lines = [];
+                captions.interim = '';
+                if (state.joinedAt && Date.now() - state.joinedAt > 3000) toast('Les sous-titres sont désactivés.');
+            }
+        }
+        if (!enabled && captions.consent !== null) captions.consent = null;
+        updateRecognition();
+        refreshCaptionsUi();
+    }
+
+    let consentReturn = null;
+    function askConsent() {
+        if (captions.unsupported) return;
+        const box = $('[data-consent]');
+        if (!box.hidden) return;
+        consentReturn = document.activeElement;
+        box.hidden = false;
+        ping();
+        $('[data-consent-yes]').focus();
+    }
+
+    function hideConsent() {
+        const box = $('[data-consent]');
+        if (box.hidden) return;
+        box.hidden = true;
+        consentReturn?.focus?.();
+        consentReturn = null;
+    }
+
+    async function answerConsent(yes) {
+        hideConsent();
+        captions.asking = true;
+        const res = await api(cfg.endpoints.captions, { consent: yes }).catch(() => null);
+        captions.asking = false;
+        if (!res || !res.ok) {
+            toast('Réponse non enregistrée : vérifiez votre connexion.');
+            refreshCaptionsUi();
+            return;
+        }
+        captions.consent = yes;
+        toast(yes ? 'Merci. Votre voix est transcrite tant que votre micro est ouvert.' : 'Votre voix ne sera pas transcrite.');
+        updateRecognition();
+        refreshCaptionsUi();
+    }
+
+    /** Transcription de MON micro seulement : sous-titres activés, accord donné, micro ouvert. */
+    function updateRecognition() {
+        const want = !captions.unsupported && captions.enabled && captions.consent === true && state.view === 'call' && state.media.audio && !!audioTrack();
+        captions.wanted = want;
+        if (want && !captions.rec) startRecognition();
+        if (!want && captions.rec) stopRecognition();
+    }
+
+    function startRecognition() {
+        let rec;
+        try {
+            rec = new SpeechRec();
+        } catch (e) {
+            captions.unsupported = true;
+            return;
+        }
+        rec.lang = 'fr-FR';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        rec.onresult = (e) => {
+            let interim = '';
+            for (let i = e.resultIndex; i < e.results.length; i++) {
+                const r = e.results[i];
+                const text = (r[0]?.transcript || '').trim();
+                if (!text) continue;
+                if (r.isFinal) sendCaption(text); else interim += (interim ? ' ' : '') + text;
+            }
+            captions.interim = interim;
+            renderCaptions();
+        };
+        rec.onerror = (e) => {
+            if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'language-not-supported') {
+                captions.unsupported = true;
+                captions.wanted = false;
+                toast('Sous-titres indisponibles dans ce navigateur : votre voix ne sera pas transcrite.');
+                refreshCaptionsUi();
+            }
+        };
+        rec.onend = () => {
+            if (captions.rec !== rec) return;
+            captions.rec = null;
+            captions.interim = '';
+            // Arrêt après un silence : on relance, sauf arrêts en série (service injoignable).
+            captions.quickEnds = Date.now() - captions.startedAt < 2000 ? captions.quickEnds + 1 : 0;
+            if (captions.quickEnds >= 5) {
+                captions.unsupported = true;
+                toast('Sous-titres indisponibles dans ce navigateur pour le moment : votre voix n\'est pas transcrite.');
+                refreshCaptionsUi();
+                return;
+            }
+            if (captions.wanted) setTimeout(updateRecognition, 300 * (captions.quickEnds + 1));
+        };
+        captions.rec = rec;
+        captions.startedAt = Date.now();
+        try { rec.start(); } catch (e) { captions.rec = null; }
+    }
+
+    function stopRecognition() {
+        const rec = captions.rec;
+        captions.rec = null;
+        captions.interim = '';
+        if (rec) { rec.onend = null; rec.onresult = null; try { rec.abort(); } catch (e) { /* déjà arrêtée */ } }
+        renderCaptions();
+    }
+
+    function sendCaption(text) {
+        const line = text.slice(0, 500);
+        state.outbox.push({ to: null, type: 'caption', payload: line });
+        addCaption('Vous', line);
+        kick(true);
+    }
+
+    function addCaption(name, text) {
+        captions.lines.push({ name, text, at: Date.now() });
+        captions.lines = captions.lines.slice(-3);
+        renderCaptions();
+        setTimeout(renderCaptions, 8100);
+    }
+
+    function renderCaptions() {
+        const box = $('[data-captions]');
+        const now = Date.now();
+        captions.lines = captions.lines.filter((l) => now - l.at < 8000);
+        const visible = captions.enabled && captions.show && state.view === 'call';
+        box.hidden = !visible || (!captions.lines.length && !captions.interim);
+        if (box.hidden) return;
+        const rows = captions.lines.map((l) => {
+            const p = document.createElement('p');
+            p.className = 'zm-caption mb-0';
+            const who = document.createElement('strong');
+            who.textContent = l.name;
+            p.append(who, document.createTextNode(l.text));
+            return p;
+        });
+        if (captions.interim) {
+            const p = document.createElement('p');
+            p.className = 'zm-caption is-interim mb-0';
+            p.setAttribute('aria-hidden', 'true');
+            p.textContent = captions.interim;
+            rows.push(p);
+        }
+        box.replaceChildren(...rows);
+    }
+
+    function setCaptionsShown(on) {
+        captions.show = on;
+        localStorage.setItem('zm-captions-show', on ? '1' : '0');
+        refreshCaptionsUi();
+    }
+
+    function refreshCaptionsUi() {
+        const toggle = $('[data-captions-toggle]');
+        toggle.hidden = !captions.enabled;
+        toggle.setAttribute('aria-pressed', String(captions.show));
+        toggle.classList.toggle('is-active', captions.show);
+        // Bouton à bascule : libellé fixe, état donné par aria-pressed.
+        toggle.title = captions.show ? 'Afficher les sous-titres (activé)' : 'Afficher les sous-titres';
+        const sw = $('[data-captions-switch]');
+        if (sw && document.activeElement !== sw) sw.checked = captions.enabled;
+        const show = $('[data-captions-show]');
+        show.checked = captions.show;
+        show.disabled = !captions.enabled;
+        const status = $('[data-captions-status]');
+        const change = $('[data-consent-change]');
+        change.hidden = true;
+        if (!captions.enabled) {
+            status.textContent = 'Les sous-titres ne sont pas activés par l\'organisateur.';
+        } else if (captions.unsupported) {
+            status.textContent = 'Sous-titres indisponibles dans ce navigateur : votre voix n\'est pas transcrite. Vous voyez ceux des autres.';
+        } else if (captions.consent === true) {
+            status.textContent = state.media.audio ? 'Votre voix est transcrite (micro ouvert).' : 'Votre voix sera transcrite quand votre micro sera ouvert.';
+            change.textContent = 'Ne plus transcrire ma voix';
+            change.hidden = false;
+        } else {
+            status.textContent = captions.consent === false ? 'Votre voix n\'est pas transcrite (vous avez refusé).' : 'Votre accord est demandé pour transcrire votre voix.';
+            change.textContent = 'Accepter la transcription de ma voix';
+            change.hidden = false;
+        }
+        $$('.zm-tile').forEach((tile) => {
+            const p = tile.dataset.id === state.me ? { captions: captions.consent } : state.people.get(tile.dataset.id);
+            const cc = tile.querySelector('.zm-cc');
+            if (cc) cc.hidden = !(captions.enabled && p?.captions === true);
+        });
+        renderCaptions();
+    }
+
     /* ---------- Messages ---------- */
 
     function addMessage(name, text, mine, at) {
@@ -1415,6 +1640,7 @@
         syncWaiting(data.waiting || []);
         const lobby = $('[data-lobby-switch]');
         if (lobby && document.activeElement !== lobby) lobby.checked = !!data.lobby;
+        syncCaptions(!!data.captions, data.me.captions);
         for (const s of data.signals || []) {
             state.after = Math.max(state.after, s.id);
             if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
@@ -1422,6 +1648,7 @@
             if (s.type === 'reaction') { if (s.from) showReaction(s.from, s.payload, s.name || 'Quelqu\'un'); continue; }
             if (s.type === 'poll') { try { receivePoll(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
             if (s.type === 'file') { try { receiveFile(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'caption') { if (captions.enabled) addCaption(s.name || '…', s.payload); continue; }
             if (s.type === 'lower') {
                 if (state.media.hand) {
                     state.media.hand = false;
@@ -1436,6 +1663,7 @@
                     audioTrack().enabled = false;
                     refreshLocalUi();
                     toast('L\'organisateur a coupé votre micro. Réactivez-le quand vous voulez parler.');
+                    updateRecognition();
                 }
                 continue;
             }
@@ -1540,6 +1768,9 @@
         state.peers.clear();
         state.people.clear();
         stopBlur();
+        captions.wanted = false;
+        stopRecognition();
+        hideConsent();
         stopTracks(state.local);
         stopTracks(state.screen);
         state.me = null;
@@ -1643,6 +1874,24 @@
     $$('[data-noise]').forEach((input) => input.addEventListener('change', () => setNoise(input.checked)));
     $$('[data-open-settings]').forEach((b) => b.addEventListener('click', () => openPanel('settings')));
     $$('[data-react]').forEach((b) => b.addEventListener('click', () => react(b.dataset.react)));
+    $('[data-captions-toggle]').addEventListener('click', () => setCaptionsShown(!captions.show));
+    $('[data-captions-show]').addEventListener('change', (e) => setCaptionsShown(e.target.checked));
+    $('[data-captions-switch]')?.addEventListener('change', (e) => {
+        hostAction('captions', null, e.target.checked);
+        toast(e.target.checked ? 'Sous-titres activés : chaque participant donne d\'abord son accord.' : 'Sous-titres désactivés.');
+    });
+    $('[data-consent-yes]').addEventListener('click', () => answerConsent(true));
+    $('[data-consent-no]').addEventListener('click', () => answerConsent(false));
+    $('[data-consent-change]').addEventListener('click', () => (captions.consent === true ? answerConsent(false) : askConsent()));
+    $('[data-consent]').addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); hideConsent(); }
+        if (e.key === 'Tab') {
+            const items = [$('[data-consent-yes]'), $('[data-consent-no]')];
+            const i = items.indexOf(document.activeElement);
+            e.preventDefault();
+            items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
+        }
+    });
     $('[data-file-pick]')?.addEventListener('click', () => $('[data-file-input]').click());
     $('[data-file-input]')?.addEventListener('change', (e) => { uploadFile(e.target.files[0]); e.target.value = ''; });
     // Glisser-déposer un fichier sur le panneau « Fichiers ».

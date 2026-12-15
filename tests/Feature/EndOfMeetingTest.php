@@ -45,6 +45,8 @@ class EndOfMeetingTest extends TestCase
 
     public function test_organizer_ends_the_meeting_for_everyone(): void
     {
+        // Heure figée : sinon, au passage d'une seconde, l'entrée de Paul précède le début de la réunion.
+        $this->freezeSecond();
         Http::fake(['zuko.fr/*' => Http::response(['ok' => true])]);
         $room = $this->room(['external_ref' => 'zuko-rdv-8', 'lobby' => true]);
         [, $host] = $this->enter($room, 'Awa', true);

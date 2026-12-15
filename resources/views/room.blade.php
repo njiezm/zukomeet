@@ -76,6 +76,7 @@
     <section class="zm-call" data-view="call" hidden>
         <div class="zm-stage">
             <div class="zm-grid" data-grid></div>
+            <div class="zm-captions" data-captions role="log" aria-live="polite" aria-label="Sous-titres" hidden></div>
             <aside class="zm-panel" data-panel hidden>
                 <header class="zm-panel-head">
                     <h2 class="h6 mb-0" data-panel-title>Messages</h2>
@@ -139,6 +140,27 @@
                         <label class="form-check-label" for="zm-blur-call">Flouter l'arrière-plan</label>
                     </div>
                     <p class="small text-white-50" data-blur-note aria-live="polite"></p>
+                    <h3 class="zm-settings-title">Sous-titres</h3>
+                    @if ($isHost)
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" id="zm-captions-room" data-captions-switch>
+                            <label class="form-check-label" for="zm-captions-room">Sous-titres et compte rendu</label>
+                        </div>
+                        <p class="small text-white-50">
+                            Chaque participant donne d'abord son accord ; sa voix est transcrite par son propre navigateur.
+                            @if ($room->sendsEvents())
+                                Le texte des personnes qui acceptent arrive dans ZUKO à la fin, pour le compte rendu.
+                            @else
+                                Sous-titres en direct seulement : cette salle n'est pas liée à ZUKO, rien n'est gardé.
+                            @endif
+                        </p>
+                    @endif
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="zm-captions-show" data-captions-show>
+                        <label class="form-check-label" for="zm-captions-show">Afficher les sous-titres</label>
+                    </div>
+                    <p class="small text-white-50 mb-2" data-captions-status aria-live="polite">Les sous-titres ne sont pas activés par l'organisateur.</p>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-consent-change hidden></button>
                 </div>
                 <div class="zm-panel-body zm-chat" data-panel-body="chat">
                     <ol class="zm-messages" data-messages aria-live="polite"></ol>
@@ -184,7 +206,7 @@
                             <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="files"><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Fichiers</button></li>
                         @endif
                         <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="poll"><i class="fa-solid fa-square-poll-vertical me-2" aria-hidden="true"></i>Sondage</button></li>
-                        <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra)</button></li>
+                        <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra, sous-titres)</button></li>
                         @if ($isHost)
                             <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
                         @endif
@@ -211,6 +233,7 @@
                 @if ($isHost)
                     <button type="button" class="zm-flat" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
                 @endif
+                <button type="button" class="zm-flat" data-captions-toggle aria-pressed="false" title="Afficher les sous-titres" hidden><i class="fa-solid fa-closed-captioning" aria-hidden="true"></i><span class="visually-hidden">Afficher les sous-titres</span></button>
                 <button type="button" class="zm-flat" data-open-panel="chat" title="Messages"><i class="fa-solid fa-message"></i><span class="zm-badge zm-badge-alert" data-unread hidden></span></button>
             </div>
         </footer>
@@ -257,6 +280,25 @@
         </div>
     </div>
 
+    {{-- Accord pour la transcription de sa voix (sous-titres et compte rendu activés par l'organisateur). --}}
+    <div class="zm-push" data-consent role="dialog" aria-modal="true" aria-labelledby="zm-consent-title" aria-describedby="zm-consent-text" hidden>
+        <div class="zm-push-card">
+            <h2 class="h4 mb-3" id="zm-consent-title"><i class="fa-solid fa-closed-captioning me-2" aria-hidden="true"></i>Sous-titres et compte rendu</h2>
+            <p id="zm-consent-text" class="mb-2">
+                @if ($room->sendsEvents())
+                    Votre voix sera transcrite par votre navigateur (Chrome/Edge utilisent un service de reconnaissance de Google). Le texte sera envoyé à l'organisateur pour un compte rendu.
+                @else
+                    Votre voix sera transcrite par votre navigateur (Chrome/Edge utilisent un service de reconnaissance de Google). Le texte sera affiché en sous-titres aux participants.
+                @endif
+            </p>
+            <p class="small text-secondary mb-4">Sans votre accord, votre voix n'est jamais transcrite. Vous pourrez changer d'avis dans « Réglages ».</p>
+            <div class="d-flex gap-2 justify-content-center">
+                <button type="button" class="btn btn-zm btn-lg" data-consent-yes>Accepter</button>
+                <button type="button" class="btn btn-outline-secondary btn-lg" data-consent-no>Refuser</button>
+            </div>
+        </div>
+    </div>
+
     <div class="zm-toast" data-toast role="status" aria-live="polite" hidden></div>
     <div class="visually-hidden" data-sr-live aria-live="polite"></div>
 </div>
@@ -265,7 +307,7 @@
     <figure class="zm-tile">
         <video autoplay playsinline></video>
         <div class="zm-tile-avatar"><span></span></div>
-        <figcaption class="zm-tile-name"><i class="fa-solid fa-microphone-slash zm-muted" hidden></i><i class="fa-solid fa-hand zm-hand" hidden></i><span></span></figcaption>
+        <figcaption class="zm-tile-name"><i class="fa-solid fa-microphone-slash zm-muted" hidden></i><i class="fa-solid fa-hand zm-hand" hidden></i><i class="fa-solid fa-closed-captioning zm-cc" title="Voix transcrite (accord donné)" hidden></i><span></span></figcaption>
         <span class="zm-tile-net" hidden title="Connexion en cours"><i class="fa-solid fa-signal"></i></span>
         <button type="button" class="zm-tile-pin" title="Mettre en grand"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
     </figure>

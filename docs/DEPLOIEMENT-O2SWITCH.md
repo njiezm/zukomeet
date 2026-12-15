@@ -179,7 +179,7 @@ cd ~/meet.zuko.fr && /usr/local/bin/php -v && /usr/local/bin/php artisan schedul
 ```
 
 `php -v` doit afficher `(cli)`. La liste doit contenir `zukomeet:battement` et `zukomeet:evenements` (chaque minute),
-`zukomeet:fichiers` (chaque heure), `zukomeet:sauvegarder` (chaque jour à 03:15, heure de Paris) et `zukomeet:nettoyer`
+`zukomeet:fichiers` et `zukomeet:transcriptions` (chaque heure), `zukomeet:sauvegarder` (chaque jour à 03:15, heure de Paris) et `zukomeet:nettoyer`
 (chaque jour).
 
 ## 10. Premier test, ZUKO Meet seul
@@ -341,6 +341,14 @@ PHP doit accepter des envois au moins aussi lourds : cPanel → **Sélectionner 
 
 Les pages web utilisent les réglages de cPanel (pas forcément ceux de la ligne de commande) : faire un essai avec un
 fichier de 15 Mo dans une réunion. Si l'envoi échoue avec « Fichier trop lourd ou envoi interrompu », c'est cette limite.
+
+## 18. Sous-titres et compte rendu
+
+Rien à installer : la reconnaissance vocale est faite par le navigateur de chaque participant (Chrome, Edge ; Firefox
+et Safari n'affichent alors qu'un message « Sous-titres indisponibles dans ce navigateur »). L'organisateur l'active
+dans « Réglages » ; chaque personne accepte ou refuse pour elle-même. Pour une salle liée à ZUKO, le texte est envoyé à
+ZUKO à la fin de la réunion (`transcript.saved`), puis effacé de ZUKO Meet. `zukomeet:transcriptions` (chaque heure,
+par le cron) efface tout ce qui aurait plus de 7 jours.
 
 ## Mettre à jour plus tard
 

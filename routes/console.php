@@ -6,6 +6,7 @@ use App\Models\Signal;
 use App\Services\Backup\DatabaseBackup;
 use App\Services\Health\Heartbeat;
 use App\Services\MeetingLifecycle;
+use App\Services\MeetingTranscript;
 use App\Services\RoomFiles;
 use App\Services\ZukoEvents;
 use Illuminate\Support\Facades\Artisan;
@@ -34,6 +35,13 @@ Artisan::command('zukomeet:fichiers', function (RoomFiles $files) {
         $this->info("{$done['expired']} fichier(s) de réunion de plus de ".config('zukomeet.files.keep_hours')." h et {$done['orphans']} fichier(s) orphelin(s) supprimés.");
     }
 })->purpose('Supprimer les fichiers de réunion trop anciens (24 h au plus) et ceux qui n\'ont plus de salle');
+
+Artisan::command('zukomeet:transcriptions', function (MeetingTranscript $transcript) {
+    $done = $transcript->purgeExpired();
+    if ($done['lines'] + $done['events'] > 0) {
+        $this->info("{$done['lines']} ligne(s) de sous-titres et {$done['events']} compte(s) rendu(s) non remis de plus de ".MeetingTranscript::KEEP_DAYS.' jours effacés.');
+    }
+})->purpose('Effacer les sous-titres gardés depuis plus de 7 jours (jamais envoyés à ZUKO)');
 
 Artisan::command('zukomeet:battement', function (Heartbeat $heartbeat) {
     $heartbeat->beat(Heartbeat::SCHEDULER);
@@ -98,5 +106,6 @@ Schedule::command('zukomeet:battement')->everyMinute();
 Schedule::command('zukomeet:evenements')->everyMinute()->withoutOverlapping(5);
 Schedule::command('zukomeet:nettoyer')->daily();
 Schedule::command('zukomeet:fichiers')->hourly()->withoutOverlapping(30);
+Schedule::command('zukomeet:transcriptions')->hourly();
 Schedule::command('zukomeet:sauvegarder')->dailyAt((string) config('zukomeet.backup.time'))
     ->timezone((string) config('zukomeet.backup.timezone'))->withoutOverlapping(60);
