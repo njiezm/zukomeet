@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::post('/rejoindre', [HomeController::class, 'join'])->name('home.join');
 Route::view('/hors-ligne', 'offline')->name('offline');
+Route::get('/test', [HomeController::class, 'test'])->name('test');
 
 Route::get('/connexion/zuko', [AuthController::class, 'fromZuko'])->name('auth.zuko');
 Route::post('/deconnexion', [AuthController::class, 'logout'])->name('auth.logout');

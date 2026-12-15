@@ -52,6 +52,7 @@
                     <i class="fa-solid fa-right-to-bracket me-2"></i>{{ $room->lobby && ! $isHost ? 'Demander à participer' : 'Participer' }}
                 </button>
                 <p class="small text-white-50 mt-3 mb-0"><i class="fa-solid fa-lock me-1"></i>L'image et le son passent directement entre les participants, chiffrés.</p>
+                <p class="small mt-2 mb-0"><a class="link-light" href="{{ route('test', ['salle' => $room->code]) }}"><i class="fa-solid fa-stethoscope me-1"></i>Tester mon matériel</a></p>
             </form>
         </div>
     </section>

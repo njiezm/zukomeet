@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Room;
+use App\Services\IceServers;
 use App\Support\ZukoUser;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,6 +21,19 @@ class HomeController extends Controller
             'rooms' => $user === null ? collect() : Room::query()
                 ->where('host_zuko_user_id', $user['uid'])
                 ->latest('last_activity_at')->limit(8)->get(),
+        ]);
+    }
+
+    /** « Tester mon matériel » : caméra, micro, haut-parleur et connexion, sans entrer dans une réunion. */
+    public function test(Request $request, IceServers $ice): View
+    {
+        // Venu de l'aperçu d'une réunion : bouton « Retour à la réunion ».
+        $room = Str::lower((string) $request->query('salle'));
+        $back = Room::looksLikeCode($room) ? url('/'.$room) : null;
+
+        return view('test', [
+            'back' => $back,
+            'config' => ['iceServers' => $ice->forBrowsers(), 'ping' => url('/up')],
         ]);
     }
 

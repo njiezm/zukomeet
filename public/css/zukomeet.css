@@ -60,6 +60,22 @@
 .zm-ill-accent { outline: 3px solid var(--zm-yellow); }
 .zm-rooms .list-group-item { padding: .85rem 1rem; }
 
+/* ---------- Tester mon matériel ---------- */
+.zm-check { padding-top: 2vh; padding-bottom: 3rem; max-width: 1080px; }
+.zm-check-card { background: #fff; border: 1px solid #e3e9f1; border-radius: 16px; padding: 1.25rem; height: 100%; }
+.zm-check-card h2 { display: flex; align-items: center; gap: .55rem; color: var(--zm-navy); font-weight: 800; }
+.zm-check-state { display: inline-flex; width: 1.25rem; justify-content: center; }
+.zm-check-text { margin: .85rem 0 0; color: #34445a; }
+.zm-check-card[data-level="bad"] .zm-check-text, .zm-check-list [data-level="bad"] { color: #a1261b; }
+.zm-check-video { position: relative; aspect-ratio: 16 / 9; background: var(--zm-ink); border-radius: 12px; overflow: hidden; }
+.zm-check-video video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.zm-check-video-off { position: absolute; inset: 0; display: grid; place-items: center; color: #8aa0bf; font-size: 2.4rem; }
+.zm-check-video-off[hidden] { display: none; }
+.zm-meter { height: 12px; border-radius: 6px; background: #e6ebf2; overflow: hidden; }
+.zm-meter span { display: block; height: 100%; background: #1f9d55; transform-origin: left; transform: scaleX(0); transition: transform .1s linear; }
+.zm-check-list { list-style: none; padding: 0; margin: 0; }
+.zm-check-list li { display: flex; gap: .55rem; align-items: baseline; padding: .35rem 0; }
+
 /* ---------- Salle ---------- */
 .zm-room { background: var(--zm-ink); color: #e8eef7; min-height: 100vh; min-height: 100dvh; overflow: hidden; }
 #zm-app { min-height: 100vh; min-height: 100dvh; }
