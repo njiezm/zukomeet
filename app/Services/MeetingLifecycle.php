@@ -62,7 +62,8 @@ class MeetingLifecycle
         }
 
         $summary = $this->summary($room, $endedAt ?? now());
-        $room->forceFill(['session_started_at' => null])->save();
+        // Verrou levé : la salle est réutilisable, la prochaine réunion commence ouverte.
+        $room->forceFill(['session_started_at' => null, 'locked' => false])->save();
         $this->events->roomEnded($room, $summary);
         app(MeetingNotes::class)->flushOnEnd($room);
         app(MeetingTranscript::class)->flushOnEnd($room);
@@ -77,17 +78,26 @@ class MeetingLifecycle
      * Résumé de la réunion en cours (ou qui vient de finir) : durée, personnes, temps passé par chacune.
      * Une personne revenue plusieurs fois (page rechargée) compte une fois, avec son temps total.
      *
-     * @return array{started_at: string, ended_at: string, duration_seconds: int, participants: list<array{name: string, role: string, zuko_user_id: ?int, seconds: int}>, guests_joined: int}
+     * @return array{started_at: string, ended_at: string, duration_seconds: int, participants: list<array{name: string, role: string, zuko_user_id: ?int, seconds: int}>, guests_joined: int, attendance: list<array{name: string, role: string, joined_at: string, left_at: ?string, seconds: int}>}
      */
     public function summary(Room $room, ?Carbon $endedAt = null): array
     {
         $started = $room->session_started_at ?? now();
         $ended = $endedAt ?? now();
         $people = [];
+        $attendance = [];
         foreach ($this->sessionParticipants($room) as $p) {
             if ($p->admitted_at === null) {
                 continue;
             }
+            // Bilan de présence : une ligne par passage (un navigateur entré dans la salle).
+            $attendance[] = [
+                'name' => $p->name,
+                'role' => $p->role,
+                'joined_at' => $p->admitted_at->toIso8601String(),
+                'left_at' => ($p->left_at ?? ($p->isPresent() ? null : $p->last_seen_at))?->toIso8601String(),
+                'seconds' => $p->secondsInMeeting(),
+            ];
             $key = $p->zuko_user_id !== null ? 'zuko:'.$p->zuko_user_id : $p->role.':'.mb_strtolower($p->name);
             $people[$key] ??= ['name' => $p->name, 'role' => $p->role, 'zuko_user_id' => $p->zuko_user_id === null ? null : (int) $p->zuko_user_id, 'seconds' => 0];
             $people[$key]['name'] = $p->name;
@@ -100,6 +110,8 @@ class MeetingLifecycle
             'duration_seconds' => max(0, (int) $started->diffInSeconds($ended, true)),
             'participants' => array_values($people),
             'guests_joined' => count(array_filter($people, fn ($p) => $p['role'] === 'guest')),
+            // Contrat § 9 : ajouté sans rien retirer.
+            'attendance' => $attendance,
         ];
     }
 

@@ -2,17 +2,42 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class Room extends Model
 {
-    protected $fillable = ['code', 'title', 'host_zuko_user_id', 'host_name', 'lobby', 'max_participants', 'starts_at', 'external_ref', 'created_via', 'last_activity_at', 'session_started_at', 'slug', 'kind', 'cohost_zuko_user_ids', 'actions', 'events_url', 'notes', 'notes_author', 'notes_updated_at', 'notes_sent_hash', 'captions_enabled'];
+    protected $fillable = ['code', 'title', 'host_zuko_user_id', 'host_name', 'lobby', 'max_participants', 'starts_at', 'external_ref', 'created_via', 'last_activity_at', 'session_started_at', 'slug', 'kind', 'cohost_zuko_user_ids', 'actions', 'events_url', 'notes', 'notes_author', 'notes_updated_at', 'notes_sent_hash', 'captions_enabled', 'ends_at', 'branding', 'context', 'next_booking_url', 'feedback', 'locale', 'locked'];
 
     protected function casts(): array
     {
-        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime', 'session_started_at' => 'datetime', 'cohost_zuko_user_ids' => 'array', 'actions' => 'array', 'notes_updated_at' => 'datetime', 'captions_enabled' => 'boolean'];
+        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime', 'session_started_at' => 'datetime', 'cohost_zuko_user_ids' => 'array', 'actions' => 'array', 'notes_updated_at' => 'datetime', 'captions_enabled' => 'boolean', 'ends_at' => 'datetime', 'branding' => 'array', 'context' => 'array', 'feedback' => 'boolean', 'locked' => 'boolean'];
+    }
+
+    /**
+     * Heures reçues avec un décalage (« 15:00-04:00 ») : converties dans le fuseau de l'application avant
+     * d'être enregistrées ; sinon le décalage serait perdu (15:00 gardé tel quel, en UTC).
+     */
+    protected function startsAt(): Attribute
+    {
+        return Attribute::set(fn ($value) => $this->normalizedDate($value));
+    }
+
+    protected function endsAt(): Attribute
+    {
+        return Attribute::set(fn ($value) => $this->normalizedDate($value));
+    }
+
+    private function normalizedDate(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return $this->fromDateTime(Carbon::parse($value)->setTimezone(config('app.timezone')));
     }
 
     public function getRouteKeyName(): string
@@ -155,5 +180,70 @@ class Room extends Model
     public static function looksLikeCode(string $value): bool
     {
         return (bool) preg_match('/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/', Str::lower(trim($value)));
+    }
+
+    /* ---------- Organisatrice : image du client, fiche client, suites (contrat § 9) ---------- */
+
+    public function feedbacks(): HasMany
+    {
+        return $this->hasMany(RoomFeedback::class);
+    }
+
+    /** Lien https seulement (logo, fiche, prochain rendez-vous) ; sinon null. */
+    public static function safeUrl(mixed $url): ?string
+    {
+        $url = is_string($url) ? trim($url) : '';
+
+        return $url !== '' && mb_strlen($url) <= 500 && preg_match('~^https://[^\s<>"\'`]+$~i', $url) ? $url : null;
+    }
+
+    /** Image du client pour la salle d'attente et l'aperçu : {company, logo_url, welcome}, ou null si rien. */
+    public function brandingData(): ?array
+    {
+        $b = (array) $this->branding;
+        $data = [
+            'company' => filled($b['company'] ?? null) ? (string) $b['company'] : null,
+            'logo_url' => self::safeUrl($b['logo_url'] ?? null),
+            'welcome' => filled($b['welcome'] ?? null) ? (string) $b['welcome'] : null,
+        ];
+
+        return array_filter($data) === [] ? null : $data;
+    }
+
+    /** Fiche client (organisateurs seulement) : {title, lines: [{label, value}], url}, ou null. */
+    public function contextData(): ?array
+    {
+        $c = (array) $this->context;
+        $lines = array_values(array_map(fn ($l) => ['label' => (string) $l['label'], 'value' => (string) $l['value']],
+            array_filter((array) ($c['lines'] ?? []), fn ($l) => is_array($l) && isset($l['label'], $l['value']))));
+        $data = ['title' => filled($c['title'] ?? null) ? (string) $c['title'] : null, 'lines' => $lines, 'url' => self::safeUrl($c['url'] ?? null)];
+
+        return $data['title'] === null && $lines === [] && $data['url'] === null ? null : $data;
+    }
+
+    public function nextBookingUrl(): ?string
+    {
+        return self::safeUrl($this->next_booking_url);
+    }
+
+    public function inviteLocale(): string
+    {
+        return $this->locale === 'en' ? 'en' : 'fr';
+    }
+
+    /** Fin pour l'agenda : ends_at si elle suit le début, sinon une heure après le début. */
+    public function calendarEnd(): ?Carbon
+    {
+        if ($this->starts_at === null) {
+            return null;
+        }
+
+        return $this->ends_at !== null && $this->ends_at->gt($this->starts_at) ? $this->ends_at : $this->starts_at->copy()->addHour();
+    }
+
+    /** Fichier agenda (.ics) : seulement pour une réunion programmée. */
+    public function icsUrl(): ?string
+    {
+        return $this->starts_at === null ? null : url('/'.$this->code.'/agenda.ics');
     }
 }

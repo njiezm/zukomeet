@@ -23,6 +23,7 @@
             </div>
 
             <form class="zm-prejoin-form" data-join-form novalidate>
+                @include('room.branding')
                 <h1 class="h3 mb-1">{{ $room->label() }}</h1>
                 <p class="text-white-50 mb-4">
                     @if ($role === 'host') Vous organisez cette réunion.
@@ -66,6 +67,7 @@
 
     {{-- 2. Salle d'attente. --}}
     <section class="zm-center" data-view="waiting" hidden>
+        @include('room.branding', ['compact' => true])
         <div class="spinner-border text-warning mb-4" role="status"></div>
         <h1 class="h4">On vous fait entrer…</h1>
         <p class="text-white-50">L'organisateur a été prévenu de votre arrivée. Gardez cette page ouverte.</p>
@@ -82,6 +84,7 @@
             <button type="button" class="zm-banner-close" data-banner-close aria-label="Fermer ce bandeau"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="zm-stage">
+            <div class="zm-lock-badge" data-lock-badge role="status" @unless ($room->locked) hidden @endunless><i class="fa-solid fa-lock me-1" aria-hidden="true"></i>Réunion verrouillée</div>
             <div class="zm-grid" data-grid></div>
             <div class="zm-captions" data-captions role="log" aria-live="polite" aria-label="Sous-titres" hidden></div>
             <aside class="zm-panel" data-panel hidden>
@@ -92,6 +95,12 @@
                 <div class="zm-panel-body" data-panel-body="people">
                     <div data-waiting-list></div>
                     <ul class="zm-people" data-people></ul>
+                    @if ($isHost)
+                        <div class="zm-orga-tools">
+                            <button type="button" class="btn btn-sm btn-outline-light" data-mute-all><i class="fa-solid fa-microphone-slash me-1" aria-hidden="true"></i>Couper tous les micros</button>
+                            <button type="button" class="btn btn-sm btn-outline-light" data-lock-toggle><i class="fa-solid fa-lock me-1" aria-hidden="true"></i><span data-lock-label>Verrouiller la réunion</span></button>
+                        </div>
+                    @endif
                     @if ($isHost && $room->isPersonal())
                         <p class="small text-white-50 mt-3 mb-0"><i class="fa-solid fa-shield-halved me-1"></i>Salle personnelle : la salle d'attente reste toujours active, car son lien peut circuler. Votre équipe entre sans attendre.</p>
                     @elseif ($isHost)
@@ -107,6 +116,9 @@
                         <textarea id="zm-notes" class="form-control" data-notes maxlength="20000" placeholder="Points abordés, décisions, suites à donner…"></textarea>
                         <p class="small text-white-50 mt-2 mb-0" data-notes-status aria-live="polite"></p>
                     </div>
+                @endif
+                @if ($context)
+                    @include('room.context')
                 @endif
                 <div class="zm-panel-body zm-poll" data-panel-body="poll">
                     <div data-poll-view></div>
@@ -217,6 +229,13 @@
                         <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="poll"><i class="fa-solid fa-square-poll-vertical me-2" aria-hidden="true"></i>Sondage</button></li>
                         <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra, sous-titres)</button></li>
                         @if ($isHost)
+                            @if ($context)
+                                <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="context"><i class="fa-solid fa-address-card me-2" aria-hidden="true"></i>Fiche client</button></li>
+                            @endif
+                            <li><button class="dropdown-item" type="button" data-mute-all><i class="fa-solid fa-microphone-slash me-2" aria-hidden="true"></i>Couper tous les micros</button></li>
+                            <li><button class="dropdown-item" type="button" data-lock-toggle><i class="fa-solid fa-lock me-2" aria-hidden="true"></i><span data-lock-label>Verrouiller la réunion</span></button></li>
+                        @endif
+                        @if ($isHost)
                             <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
                         @endif
                         @if ($isHost)
@@ -240,6 +259,9 @@
                     <button type="button" class="zm-flat zm-side-extra" data-open-panel="files" title="Fichiers"><i class="fa-solid fa-paperclip" aria-hidden="true"></i><span class="visually-hidden">Fichiers</span><span class="zm-badge zm-badge-alert" data-files-badge hidden></span></button>
                 @endif
                 <button type="button" class="zm-flat zm-side-extra" data-open-panel="poll" title="Sondage"><i class="fa-solid fa-square-poll-vertical" aria-hidden="true"></i><span class="visually-hidden">Sondage</span><span class="zm-badge zm-badge-alert" data-poll-badge hidden>1</span></button>
+                @if ($context)
+                    <button type="button" class="zm-flat zm-side-extra" data-open-panel="context" title="Fiche client"><i class="fa-solid fa-address-card" aria-hidden="true"></i><span class="visually-hidden">Fiche client</span></button>
+                @endif
                 @if ($isHost)
                     <button type="button" class="zm-flat zm-side-extra" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
                 @endif
@@ -269,6 +291,9 @@
                 </div>
             </div>
         @endif
+        @unless ($isHost)
+            @include('room.guest-end')
+        @endunless
         <div class="d-flex gap-2 justify-content-center mt-4">
             <button type="button" class="btn btn-zm" data-rejoin>Revenir dans la réunion</button>
             <a class="btn btn-outline-light" href="{{ route('home') }}">Accueil</a>
@@ -327,6 +352,12 @@
                 <button type="button" class="zm-banner-close" data-invite-close title="Fermer"><i class="fa-solid fa-xmark" aria-hidden="true"></i><span class="visually-hidden">Fermer</span></button>
             </div>
             <p class="small text-secondary mb-3">Modifiez le texte si besoin, puis envoyez-le aux participants.</p>
+            <div class="btn-group btn-group-sm mb-3" role="group" aria-label="Langue du message">
+                <input type="radio" class="btn-check" name="zm-invite-lang" id="zm-invite-fr" value="fr" data-invite-lang @checked($room->inviteLocale() === 'fr')>
+                <label class="btn btn-outline-primary" for="zm-invite-fr" lang="fr">Français</label>
+                <input type="radio" class="btn-check" name="zm-invite-lang" id="zm-invite-en" value="en" data-invite-lang @checked($room->inviteLocale() === 'en')>
+                <label class="btn btn-outline-primary" for="zm-invite-en" lang="en">English</label>
+            </div>
             <label for="zm-invite-text" class="visually-hidden">Texte de l'invitation</label>
             <textarea id="zm-invite-text" class="form-control mb-3" rows="9" data-invite-text spellcheck="true"></textarea>
             <div class="zm-invite-actions">
@@ -336,6 +367,12 @@
                 <a class="btn btn-outline-primary" data-invite-sms><i class="fa-solid fa-comment-sms me-2" aria-hidden="true"></i>SMS</a>
                 <a class="btn btn-outline-primary" data-invite-mail><i class="fa-solid fa-envelope me-2" aria-hidden="true"></i>E-mail</a>
             </div>
+            @if ($room->icsUrl())
+                <div class="zm-invite-actions mt-2" data-invite-agenda>
+                    <a class="btn btn-outline-primary" href="{{ $room->icsUrl() }}" download><i class="fa-solid fa-calendar-plus me-2" aria-hidden="true"></i>Fichier agenda (.ics)</a>
+                    <a class="btn btn-outline-primary" data-invite-google target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-calendar-days me-2" aria-hidden="true"></i>Google Agenda</a>
+                </div>
+            @endif
             <div class="d-flex justify-content-between flex-wrap gap-2 mt-3">
                 <button type="button" class="btn btn-link btn-sm px-0" data-invite-link><i class="fa-solid fa-link me-1" aria-hidden="true"></i>Copier seulement le lien</button>
                 <button type="button" class="btn btn-link btn-sm px-0 text-secondary" data-invite-reset><i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Texte d'origine</button>
@@ -360,7 +397,12 @@
 <script type="application/json" id="zm-config">@json($config)</script>
 @endsection
 
+@push('styles')
+<link rel="stylesheet" href="{{ asset('css/zukomeet-orga.css') }}?v={{ @filemtime(public_path('css/zukomeet-orga.css')) }}">
+@endpush
+
 @push('scripts')
 <script src="{{ asset('js/zukomeet-effects.js') }}?v={{ @filemtime(public_path('js/zukomeet-effects.js')) }}" data-base="{{ asset('vendor/mediapipe') }}/"></script>
 <script src="{{ asset('js/zukomeet.js') }}?v={{ @filemtime(public_path('js/zukomeet.js')) }}"></script>
+<script src="{{ asset('js/zukomeet-orga.js') }}?v={{ @filemtime(public_path('js/zukomeet-orga.js')) }}"></script>
 @endpush

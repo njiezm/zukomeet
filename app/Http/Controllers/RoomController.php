@@ -50,6 +50,9 @@ class RoomController extends Controller
             'role' => $role,
             'isHost' => $organizer,
             'actions' => $organizer ? $room->organizerActions() : [],
+            // Image du client (salle d'attente, aperçu) ; fiche client pour les organisateurs seulement.
+            'branding' => $room->brandingData(),
+            'context' => $organizer ? $room->contextData() : null,
             'config' => [
                 'code' => $room->code,
                 'title' => $room->label(),
@@ -69,6 +72,16 @@ class RoomController extends Controller
                 'transcript' => $room->sendsEvents(),
                 // Liens de ZUKO : seulement pour l'organisateur et l'équipe (jamais envoyés aux invités).
                 'actions' => $organizer ? $room->organizerActions() : [],
+                // Contrat § 9 : fin prévue (minuteur), image du client, suites, langue de l'invitation, verrou.
+                'endsAt' => $room->ends_at?->toIso8601String(),
+                'branding' => $room->brandingData(),
+                'nextBookingUrl' => $room->nextBookingUrl(),
+                'feedback' => (bool) $room->feedback,
+                'locale' => $room->inviteLocale(),
+                'icsUrl' => $room->icsUrl(),
+                'locked' => (bool) $room->locked,
+                // Fiche client : jamais dans la page d'un invité.
+                ...($organizer ? ['context' => $room->contextData()] : []),
                 'endpoints' => [
                     'join' => route('rooms.join', $room),
                     'sync' => url('/api/salle/'.$room->code.'/sync'),
@@ -78,6 +91,7 @@ class RoomController extends Controller
                     'poll' => url('/api/salle/'.$room->code.'/sondage'),
                     'files' => url('/api/salle/'.$room->code.'/fichiers'),
                     'captions' => url('/api/salle/'.$room->code.'/sous-titres'),
+                    'feedback' => url('/api/salle/'.$room->code.'/avis'),
                 ],
             ],
         ]);
@@ -104,6 +118,14 @@ class RoomController extends Controller
         $name = trim(preg_replace('/\s+/u', ' ', strip_tags($data['name'])));
         if ($name === '') {
             return response()->json(['message' => 'Indiquez votre nom pour que les autres vous reconnaissent.'], 422);
+        }
+
+        // Réunion verrouillée par l'organisateur : plus personne de nouveau, sauf l'équipe (organisateurs).
+        if ($room->locked && ! $host) {
+            return response()->json([
+                'message' => 'La réunion est verrouillée : l\'organisateur n\'accepte plus de nouveaux participants pour le moment.',
+                'locked' => true,
+            ], 423);
         }
 
         // Salle pleine : seuls ceux qui attendent en salle d'attente peuvent encore arriver (ils entreront à une place libre).

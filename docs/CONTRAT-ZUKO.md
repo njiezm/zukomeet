@@ -1,4 +1,4 @@
-# Contrat ZUKO ↔ ZUKO Meet (v3)
+# Contrat ZUKO ↔ ZUKO Meet (v4)
 
 Source unique des échanges entre ZUKO (`njiezm-brand-center`) et ZUKO Meet (`zukomeet`). Les deux côtés
 l'implémentent à l'identique ; les tests de chaque côté simulent l'autre (`Http::fake`) avec exactement ces formes.
@@ -20,6 +20,8 @@ Champs ajoutés, tous facultatifs :
 | `events_url` | https | Où envoyer les évènements de cette salle (par défaut `ZUKO_URL` + `/api/zukomeet/v1/events`) |
 
 Réponse inchangée + `slug`, `kind`, `cohost_zuko_user_ids`.
+
+v4 : autres champs facultatifs (image du client, fiche client, fin prévue, note, langue…) : voir section 9.
 
 `external_ref` : `zuko-rdv-{id}` (rendez-vous), `zuko-event-{id}` (événement d'agenda), `zuko-project-{id}` (projet),
 `zuko-user-{id}-perso` (salle personnelle). Une même référence renvoie toujours la même salle (mise à jour des champs).
@@ -53,6 +55,9 @@ par `zuko-` envoient des évènements.
 | `room.ended` | Plus personne depuis 2 min (détecté au départ du dernier, ou par `schedule:run`) | `{"started_at": iso, "ended_at": iso, "duration_seconds": int, "participants": [{"name", "role", "zuko_user_id", "seconds"}], "guests_joined": int}` |
 | `notes.saved` | L'organisateur enregistre ses notes (aussi envoyé à la fin si modifiées) | `{"notes": "texte brut ≤ 20 000", "author": "Léa Martin"}` |
 | `transcript.saved` | Fin d'une réunion où les sous-titres ont été activés et où au moins une personne a accepté d'être transcrite | Voir section 7 (v3) |
+| `feedback.submitted` | Un invité envoie sa note à la fin (salle avec `feedback: true`) | Voir section 9 (v4) |
+
+v4 : `room.ended` reçoit aussi `data.attendance` (bilan de présence, section 9), sans rien retirer.
 
 Réponse attendue de ZUKO : `200 {"ok": true}` (ou `{"ok": true, "duplicate": true}`). Toute autre réponse = nouvel essai.
 
@@ -190,3 +195,80 @@ Choix faits par ZUKO Meet là où le contrat laisse une marge. Ils ne changent a
     préfixe, ex. `file-invoice`.
 11. **`transcript.saved`** : envoyé une fois, juste après `room.ended`, seulement si au moins une phrase a été
     transcrite ; format et règles en section 7.
+
+## 9. v4 : salle à l'image du client, fiche client, suites de la réunion
+
+Tous les champs sont **facultatifs** et rétrocompatibles : une requête v3 donne exactement le même résultat.
+
+### 9.1 `POST /api/v1/rooms` : champs ajoutés
+
+| Champ | Type et limites | Rôle |
+|---|---|---|
+| `ends_at` | date ISO 8601 (avec décalage) ; doit suivre `starts_at` si les deux sont envoyés (sinon 422) | Fin prévue (minuteur, agenda) |
+| `branding` | objet, seulement les clés `company` (≤ 80), `logo_url` (**https**, ≤ 500), `welcome` (≤ 280) ; toute autre clé : 422 | Aperçu avant d'entrer et salle d'attente à l'image du client |
+| `context` | objet, seulement `title` (≤ 120), `lines` (tableau ≤ 8 de `{label ≤ 40, value ≤ 160}`, les deux requis), `url` (**https**, ≤ 500) | Fiche client, montrée **seulement** à l'organisateur et aux co-organisateurs |
+| `next_booking_url` | **https**, ≤ 500 | Bouton « Prendre le prochain rendez-vous » montré aux invités à la fin |
+| `feedback` | booléen, défaut `false` | Demander une note (1 à 5 étoiles + commentaire facultatif) aux invités à la fin |
+| `locale` | `fr` \| `en`, défaut `fr` | Langue par défaut du message d'invitation (l'organisateur peut changer dans la fenêtre) |
+
+Textes simples : les balises HTML sont retirées et les espaces superflus enlevés (`welcome` garde ses retours à la
+ligne) ; une ligne de `context.lines` vide après nettoyage est ignorée. Les liens en `http:` (ou autre schéma) sont
+refusés (422).
+
+Mise à jour par `external_ref` : comme les champs v2, ces champs **ne changent que s'ils sont envoyés** ; envoyés à
+`null`, ils sont effacés (`feedback` repasse à `false`, `locale` à `fr`).
+
+Heures : `starts_at` et `ends_at` sont convertis en UTC à l'enregistrement en tenant compte de leur décalage
+(`15:00-04:00` = `19:00Z`). Les réponses donnent les dates en UTC.
+
+Réponse (`POST` et `GET /api/v1/rooms/{code}`) : inchangée + `ends_at` (iso|null), `branding` (objet|null, logo
+seulement s'il est en https), `context` (objet|null), `next_booking_url`, `feedback`, `locale`, `locked` (bool : réunion
+verrouillée par l'organisateur), `ics_url` (null sans `starts_at`).
+
+### 9.2 Évènement `feedback.submitted`
+
+Envoyé quand un invité (rôle `guest`, entré dans la réunion) donne sa note, une seule fois par participant (un second
+envoi reçoit 409 et ne produit pas d'évènement). `participant` (enveloppe) = l'invité, comme pour les autres évènements.
+
+```json
+"data": {"rating": 4, "comment": "Très clair, merci", "participant": {"id": 123, "name": "Client Visio"}}
+```
+
+- `rating` : entier 1 à 5. `comment` : texte simple ≤ 500, **absent** si l'invité n'a rien écrit.
+- La note peut arriver après `room.ended` (elle se donne sur l'écran de fin).
+
+### 9.3 `room.ended` : `data.attendance`
+
+Ajouté à `data`, sans rien retirer (`participants`, `guests_joined`… inchangés) :
+
+```json
+"attendance": [
+  {"name": "Léa Martin", "role": "host", "joined_at": "2027-01-12T19:00:04+00:00", "left_at": "2027-01-12T19:46:10+00:00", "seconds": 2766},
+  {"name": "Client Visio", "role": "guest", "joined_at": "2027-01-12T19:02:11+00:00", "left_at": null, "seconds": 2639}
+]
+```
+
+- Une ligne par **passage** dans la salle (un navigateur entré : page rechargée = nouvelle ligne), dans l'ordre
+  d'arrivée ; les personnes restées en salle d'attente n'y sont pas.
+- `left_at` : départ (bouton, retrait, « Terminer pour tous ») ou, pour une présence expirée, dernier signe de vie ;
+  `null` seulement si la personne est encore présente au moment du calcul. `seconds` = temps de ce passage.
+- Une présence expirée puis revenue (réseau coupé plus de 2 minutes) repart de son retour : `joined_at` = retour.
+
+### 9.4 Fichier agenda : `GET /{code}/agenda.ics` (public, 30 par minute)
+
+Seulement si la salle a un `starts_at` (sinon 404). iCalendar (RFC 5545), un `VEVENT` : `UID` stable
+(`{code}@{hôte}`), `DTSTART`/`DTEND` en UTC (fin = `ends_at` si elle suit le début, sinon début + 1 h), `SUMMARY` =
+titre de la salle, `DESCRIPTION`, `LOCATION` et `URL` avec le lien de la salle (`/p/{slug}` pour une salle
+personnelle). Textes échappés, lignes pliées à 75 octets, fins de ligne CRLF. Le lien est dans `ics_url`.
+
+### 9.5 Côté Meet (pour information, aucun échange avec ZUKO)
+
+- **Verrou** : l'organisateur ou un co-organisateur verrouille la réunion ; les présents restent, toute nouvelle arrivée
+  (invité) reçoit 423 « La réunion est verrouillée… » ; l'équipe (connexion unique ZUKO) entre toujours. Cadenas visible
+  de tous. Levé automatiquement à la fin de la réunion.
+- **Couper tous les micros** (sauf le sien), après confirmation ; chacun est prévenu.
+- **Fiche client** (`context`) : panneau de l'organisateur et des co-organisateurs ; jamais dans la page, la
+  configuration ni les échanges d'un invité.
+- Écran de fin des invités : « Prendre le prochain rendez-vous » (`next_booking_url`) et la note (`feedback`).
+- Message d'invitation : « Français / English », ligne « Ajouter à votre agenda » (fichier .ics) et bouton
+  « Google Agenda » quand `starts_at` existe.

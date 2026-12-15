@@ -57,8 +57,10 @@ class RoomTest extends TestCase
             ->assertSee('"startsAt":"2026-12-20T', false);
 
         // Plus aucune fenêtre du navigateur dans le script de la salle : modales et toasts seulement.
-        $script = file_get_contents(public_path('js/zukomeet.js'));
-        $this->assertDoesNotMatchRegularExpression('/(?<![\w.])(alert|confirm|prompt)\s*\(/', $script);
+        foreach (['js/zukomeet.js', 'js/zukomeet-orga.js'] as $file) {
+            $script = file_get_contents(public_path($file));
+            $this->assertDoesNotMatchRegularExpression('/(?<![\w.])(alert|confirm|prompt)\s*\(/', $script, $file);
+        }
     }
 
     public function test_room_page_shows_prejoin_and_config(): void

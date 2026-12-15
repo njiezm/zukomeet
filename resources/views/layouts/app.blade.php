@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="{{ asset('vendor/fontawesome/css/fontawesome.min.css') }}">
 <link rel="stylesheet" href="{{ asset('vendor/fontawesome/css/solid.min.css') }}">
 <link rel="stylesheet" href="{{ asset('css/zukomeet.css') }}?v={{ @filemtime(public_path('css/zukomeet.css')) }}">
+@stack('styles')
 </head>
 <body class="@yield('body-class')">
 @yield('content')

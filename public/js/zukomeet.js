@@ -1861,6 +1861,7 @@
         const lobby = $('[data-lobby-switch]');
         if (lobby && document.activeElement !== lobby) lobby.checked = !!data.lobby;
         syncCaptions(!!data.captions, data.me.captions);
+        window.ZukoOrga?.sync?.(data);
         for (const s of data.signals || []) {
             state.after = Math.max(state.after, s.id);
             if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
@@ -1994,6 +1995,7 @@
         hideConsent();
         stopTracks(state.local);
         stopTracks(state.screen);
+        window.ZukoOrga?.end?.(reason, { me: state.me, token: state.token, wasIn: !!state.joinedAt, organizer });
         state.me = null;
         state.wakeLock?.release().catch(() => {});
         const texts = {
@@ -2017,6 +2019,7 @@
                 summary = res && res.status === 200 ? (await res.json().catch(() => ({}))).summary : null;
             }
             renderSummary(summary);
+            window.ZukoOrga?.summary?.(summary);
         }
     }
 
@@ -2077,6 +2080,8 @@
     }
 
     function inviteMessage() {
+        const other = window.ZukoOrga?.inviteMessage?.();
+        if (other) return other;
         const me = ($('[data-name]').value || '').trim();
         const organizer = isOrganizer();
         const lines = [
@@ -2091,6 +2096,7 @@
             '',
             'Rien à installer : le lien s\'ouvre dans votre navigateur (Chrome, Safari, Edge ou Firefox), sur ordinateur, tablette ou téléphone. Pensez à autoriser le micro et la caméra.',
         ];
+        window.ZukoOrga?.inviteExtra?.(lines);
         if (me) lines.push('', 'À tout à l\'heure,', me);
         return lines.join('\n');
     }
@@ -2292,6 +2298,8 @@
         error.hidden = false;
         $('[data-join-button]').disabled = true;
     }
+    // Fonctions de l'organisatrice (zukomeet-orga.js) : outils de la salle partagés.
+    window.ZukoMeet = { cfg, state, toast, ask, api, isOrganizer, kick };
     refreshLocalUi();
     startPreview();
 })();

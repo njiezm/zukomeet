@@ -7,7 +7,9 @@ use App\Models\Participant;
 use App\Models\Room;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * API interne pour ZUKO (jeton ZUKOMEET_API_TOKEN), contrat § 1 : salle d'un rendez-vous, d'un
@@ -36,6 +38,7 @@ class ZukoRoomController extends Controller
             'actions.*.icon' => ['nullable', 'string', 'max:40', 'regex:/^[a-z0-9-]+$/'],
             'actions.*.push' => ['nullable', 'boolean'],
             'events_url' => ['nullable', 'string', 'max:255', 'url:https'],
+            ...self::organizerRules(),
         ], [
             'slug.regex' => 'Le slug ne peut contenir que des minuscules, des chiffres et des tirets (3 à 40 caractères).',
             'slug.not_in' => 'Ce slug est réservé.',
@@ -86,6 +89,8 @@ class ZukoRoomController extends Controller
             ], fn ($v) => $v !== null), $data['actions'] ?? []);
         }
 
+        $attributes += $this->organizerAttributes($request, $data);
+
         if ($room !== null) {
             $room->update($attributes);
             $status = 200;
@@ -122,6 +127,94 @@ class ZukoRoomController extends Controller
             'present' => $room->present()->count(),
             'waiting' => $room->participants()->where('status', Participant::WAITING)
                 ->where('last_seen_at', '>=', now()->subSeconds((int) config('zukomeet.presence_seconds')))->count(),
+            // Contrat § 9.
+            'ends_at' => $room->ends_at?->toIso8601String(),
+            'branding' => $room->brandingData(),
+            'context' => $room->contextData(),
+            'next_booking_url' => $room->nextBookingUrl(),
+            'feedback' => (bool) $room->feedback,
+            'locale' => $room->inviteLocale(),
+            'locked' => (bool) $room->locked,
+            'ics_url' => $room->icsUrl(),
         ];
+    }
+
+    /** Champs du contrat § 9 (salle à l'image du client, fiche client, suites) : tous facultatifs. */
+    private static function organizerRules(): array
+    {
+        return [
+            'ends_at' => ['nullable', 'date'],
+            'branding' => ['nullable', 'array:company,logo_url,welcome'],
+            'branding.company' => ['nullable', 'string', 'max:80'],
+            'branding.logo_url' => ['nullable', 'string', 'max:500', 'url:https'],
+            'branding.welcome' => ['nullable', 'string', 'max:280'],
+            'context' => ['nullable', 'array:title,lines,url'],
+            'context.title' => ['nullable', 'string', 'max:120'],
+            'context.lines' => ['nullable', 'array', 'max:8'],
+            'context.lines.*' => ['array:label,value'],
+            'context.lines.*.label' => ['required', 'string', 'max:40'],
+            'context.lines.*.value' => ['required', 'string', 'max:160'],
+            'context.url' => ['nullable', 'string', 'max:500', 'url:https'],
+            'next_booking_url' => ['nullable', 'string', 'max:500', 'url:https'],
+            'feedback' => ['nullable', 'boolean'],
+            'locale' => ['nullable', Rule::in(['fr', 'en'])],
+        ];
+    }
+
+    /**
+     * Champs du contrat § 9 à enregistrer : seulement ceux qui sont envoyés (comme les champs v2).
+     * Textes simples : balises retirées, espaces superflus enlevés.
+     */
+    private function organizerAttributes(Request $request, array $data): array
+    {
+        if (filled($data['ends_at'] ?? null) && filled($data['starts_at'] ?? null)
+            && Carbon::parse($data['ends_at'])->lte(Carbon::parse($data['starts_at']))) {
+            throw ValidationException::withMessages(['ends_at' => 'La fin doit suivre le début de la réunion.']);
+        }
+        $text = fn (?string $v, bool $lines = false) => ($v = trim($lines
+            ? preg_replace(['/[^\S
+]+/u', '/
+{3,}/'], [' ', "
+
+"], str_replace("", '', strip_tags((string) $v)))
+            : preg_replace('/\s+/u', ' ', strip_tags((string) $v)))) === '' ? null : $v;
+
+        $attributes = [];
+        if ($request->exists('ends_at')) {
+            $attributes['ends_at'] = $data['ends_at'] ?? null;
+        }
+        if ($request->exists('branding')) {
+            $b = $data['branding'] ?? [];
+            $branding = array_filter([
+                'company' => $text($b['company'] ?? null),
+                'logo_url' => $b['logo_url'] ?? null,
+                'welcome' => $text($b['welcome'] ?? null, true),
+            ], fn ($v) => $v !== null);
+            $attributes['branding'] = $branding === [] ? null : $branding;
+        }
+        if ($request->exists('context')) {
+            $c = $data['context'] ?? [];
+            $lines = [];
+            foreach ((array) ($c['lines'] ?? []) as $line) {
+                $label = $text($line['label'] ?? null);
+                $value = $text($line['value'] ?? null);
+                if ($label !== null && $value !== null) {
+                    $lines[] = ['label' => $label, 'value' => $value];
+                }
+            }
+            $context = array_filter(['title' => $text($c['title'] ?? null), 'lines' => $lines ?: null, 'url' => $c['url'] ?? null], fn ($v) => $v !== null);
+            $attributes['context'] = $context === [] ? null : $context;
+        }
+        if ($request->exists('next_booking_url')) {
+            $attributes['next_booking_url'] = $data['next_booking_url'] ?? null;
+        }
+        if ($request->exists('feedback')) {
+            $attributes['feedback'] = (bool) ($data['feedback'] ?? false);
+        }
+        if ($request->exists('locale')) {
+            $attributes['locale'] = $data['locale'] ?? 'fr';
+        }
+
+        return $attributes;
     }
 }
