@@ -209,6 +209,17 @@
 .zm-poll-form:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
 .zm-panel .zm-poll .form-control { background: #fff !important; color: #1b2738 !important; border-color: #c5cfdc !important; }
 
+/* Fichiers */
+.zm-files[hidden] { display: none; }
+.zm-files-list { list-style: none; padding: 0; margin: 0; }
+.zm-file { display: flex; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid #e6ebf2; }
+.zm-file:first-child { border-top: 0; }
+.zm-file-icon { width: 34px; height: 34px; border-radius: 8px; background: #eef2f7; color: var(--zm-navy); display: grid; place-items: center; flex-shrink: 0; }
+.zm-file-text { flex: 1; min-width: 0; }
+.zm-file-name { display: block; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zm-file-meta { display: block; font-size: .75rem; color: #6b7a90; }
+[data-file-status].is-error { color: #a1261b; }
+
 /* Réglages */
 .zm-settings-title { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 800; color: #6b7a90; margin: .4rem 0 .6rem; }
 .zm-settings .form-check + p { margin: .3rem 0 1.2rem; }

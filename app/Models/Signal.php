@@ -13,11 +13,12 @@ class Signal extends Model
     // chat : message écrit (à tous) ; mute : l'organisateur demande de couper le micro (à une personne) ;
     // push : lien de ZUKO que l'organisateur montre en grand aux invités (créé par le serveur seulement) ;
     // reaction : réaction rapide (à tous, une des REACTIONS) ; lower : l'organisateur baisse la main d'un
-    // participant (créé par le serveur) ; poll : sondage créé, vote ou clôture (créé par le serveur).
-    public const TYPES = ['description', 'candidate', 'chat', 'mute', 'push', 'reaction', 'lower', 'poll'];
+    // participant (créé par le serveur) ; poll : sondage créé, vote ou clôture (créé par le serveur) ;
+    // file : fichier partagé ou retiré (créé par le serveur).
+    public const TYPES = ['description', 'candidate', 'chat', 'mute', 'push', 'reaction', 'lower', 'poll', 'file'];
 
     /** Envoyés seulement par le serveur : refusés quand un navigateur les envoie lui-même. */
-    public const SERVER_ONLY = ['push', 'lower', 'poll'];
+    public const SERVER_ONLY = ['push', 'lower', 'poll', 'file'];
 
     /** Réactions possibles (clé envoyée → 👍 👏 ❤️ 😂 🎉). */
     public const REACTIONS = ['thumbs', 'clap', 'heart', 'laugh', 'party'];

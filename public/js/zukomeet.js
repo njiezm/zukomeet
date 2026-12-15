@@ -48,6 +48,8 @@
         effects: { noise: localStorage.getItem('zm-noise') !== '0', blur: localStorage.getItem('zm-blur') === '1' },
         blurPipe: null,       // flou en cours : { kind, track, source, stop() }
         poll: null,           // sondage en cours ou dernier sondage : { id, question, options, closed, my_vote… }
+        files: new Map(),     // fichiers partagés : id -> { id, name, size, by, at, mine }
+        filesLoaded: false,
         lastReaction: 0,
     };
 
@@ -1108,6 +1110,148 @@
         toast('Sondage envoyé à tous les participants.');
     }
 
+    /* ---------- Fichiers partagés ---------- */
+
+    function sizeText(bytes) {
+        if (bytes < 1024) return `${bytes} o`;
+        if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
+        return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`;
+    }
+
+    function participantHeaders() {
+        return { Accept: 'application/json', 'X-Participant': state.me, 'X-Participant-Token': state.token };
+    }
+
+    async function loadFiles() {
+        if (!cfg.files?.enabled || !state.me) return;
+        const res = await fetch(cfg.endpoints.files, { headers: participantHeaders() }).catch(() => null);
+        const data = res && res.ok ? await res.json().catch(() => null) : null;
+        if (!data) return;
+        state.files = new Map(data.files.map((f) => [f.id, f]));
+        state.filesLoaded = true;
+        renderFiles();
+    }
+
+    function fileStatus(text, error) {
+        const el = $('[data-file-status]');
+        el.textContent = text;
+        el.classList.toggle('is-error', !!error);
+    }
+
+    function renderFiles() {
+        const list = $('[data-files]');
+        if (!list) return;
+        const files = [...state.files.values()].reverse();
+        $('[data-files-empty]').hidden = files.length > 0;
+        list.replaceChildren(...files.map((f) => {
+            const li = document.createElement('li');
+            li.className = 'zm-file';
+            const icon = document.createElement('span');
+            icon.className = 'zm-file-icon';
+            icon.innerHTML = '<i class="fa-solid fa-file" aria-hidden="true"></i>';
+            const text = document.createElement('span');
+            text.className = 'zm-file-text';
+            const name = document.createElement('span');
+            name.className = 'zm-file-name';
+            name.textContent = f.name;
+            name.title = f.name;
+            const meta = document.createElement('span');
+            meta.className = 'zm-file-meta';
+            meta.textContent = `${sizeText(f.size)} · ${f.mine ? 'vous' : f.by} · ${clockText(f.at)}`;
+            text.append(name, meta);
+            li.append(icon, text, iconButton('fa-download', `Télécharger ${f.name}`, () => downloadFile(f)));
+            if (f.mine || isOrganizer()) {
+                li.append(iconButton('fa-trash-can', `Retirer ${f.name}`, () => {
+                    if (confirm(`Retirer « ${f.name} » pour tous les participants ?`)) removeFile(f);
+                }));
+            }
+            li.querySelectorAll('.btn-link').forEach((b) => b.classList.replace('text-white-50', 'text-secondary'));
+            return li;
+        }));
+    }
+
+    function uploadFile(file) {
+        if (!file) return;
+        const max = (cfg.files?.max_mb || 20) * 1024 * 1024;
+        if (file.size > max) return fileStatus(`« ${file.name} » est trop lourd : ${cfg.files.max_mb} Mo au plus.`, true);
+        if (file.size === 0) return fileStatus('Ce fichier est vide.', true);
+        const progress = $('[data-file-progress]');
+        const bar = progress.querySelector('.progress-bar');
+        const pick = $('[data-file-pick]');
+        pick.disabled = true;
+        progress.hidden = false;
+        bar.style.width = '0%';
+        fileStatus(`Envoi de « ${file.name} »…`);
+        const form = new FormData();
+        form.append('file', file);
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', cfg.endpoints.files);
+        for (const [k, v] of Object.entries(participantHeaders())) xhr.setRequestHeader(k, v);
+        xhr.upload.addEventListener('progress', (e) => {
+            if (!e.lengthComputable) return;
+            const pct = Math.round((e.loaded / e.total) * 100);
+            bar.style.width = `${pct}%`;
+            progress.setAttribute('aria-valuenow', String(pct));
+        });
+        xhr.addEventListener('loadend', () => {
+            pick.disabled = false;
+            progress.hidden = true;
+            let data = {};
+            try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* réponse non JSON */ }
+            if (xhr.status === 201 && data.file) {
+                state.files.set(data.file.id, data.file);
+                renderFiles();
+                fileStatus(`« ${data.file.name} » est partagé avec les participants.`);
+                return;
+            }
+            const message = data.errors?.file?.[0] || data.message
+                || (xhr.status === 413 ? `Fichier trop lourd : ${cfg.files.max_mb} Mo au plus.` : xhr.status === 429 ? 'Trop d\'envois d\'un coup : patientez une minute.' : 'Envoi impossible : vérifiez votre connexion.');
+            fileStatus(message, true);
+        });
+        xhr.send(form);
+    }
+
+    /** Téléchargement avec l'identification du participant (jamais de lien direct vers le fichier). */
+    async function downloadFile(f) {
+        fileStatus(`Téléchargement de « ${f.name} »…`);
+        const res = await fetch(`${cfg.endpoints.files}/${encodeURIComponent(f.id)}`, { headers: participantHeaders() }).catch(() => null);
+        if (!res || !res.ok) {
+            if (res?.status === 404) { state.files.delete(f.id); renderFiles(); }
+            return fileStatus(res?.status === 404 ? 'Ce fichier n\'est plus disponible.' : 'Téléchargement impossible : vérifiez votre connexion.', true);
+        }
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = f.name;
+        a.rel = 'noopener';
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        fileStatus('');
+    }
+
+    async function removeFile(f) {
+        const res = await fetch(`${cfg.endpoints.files}/${encodeURIComponent(f.id)}`, { method: 'DELETE', headers: participantHeaders() }).catch(() => null);
+        if (!res || (!res.ok && res.status !== 404)) return fileStatus('Impossible de retirer ce fichier.', true);
+        state.files.delete(f.id);
+        renderFiles();
+    }
+
+    function receiveFile(payload) {
+        if (payload.action === 'removed') {
+            state.files.delete(payload.id);
+        } else if (payload.action === 'added' && payload.id) {
+            state.files.set(payload.id, { ...payload, mine: false });
+            if (state.panel !== 'files') {
+                const badge = $('[data-files-badge]');
+                if (badge) { badge.hidden = false; badge.textContent = '•'; }
+                toast(`${payload.by} partage « ${payload.name} ».`, { label: 'Voir', run: () => openPanel('files') });
+            }
+        }
+        renderFiles();
+    }
+
     /* ---------- Messages ---------- */
 
     function addMessage(name, text, mine, at) {
@@ -1144,7 +1288,7 @@
         }
     }
 
-    const PANEL_TITLES = { chat: 'Messages', notes: 'Notes', people: 'Participants', settings: 'Réglages', poll: 'Sondage' };
+    const PANEL_TITLES = { chat: 'Messages', notes: 'Notes', people: 'Participants', settings: 'Réglages', poll: 'Sondage', files: 'Fichiers' };
 
     function openPanel(which) {
         const panel = $('[data-panel]');
@@ -1163,6 +1307,11 @@
         if (which === 'poll') {
             $('[data-poll-badge]').hidden = true;
             renderPoll();
+        }
+        if (which === 'files') {
+            const badge = $('[data-files-badge]');
+            if (badge) badge.hidden = true;
+            if (!state.filesLoaded) loadFiles(); else renderFiles();
         }
     }
 
@@ -1272,6 +1421,7 @@
             if (s.type === 'push') { try { showPush(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
             if (s.type === 'reaction') { if (s.from) showReaction(s.from, s.payload, s.name || 'Quelqu\'un'); continue; }
             if (s.type === 'poll') { try { receivePoll(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'file') { try { receiveFile(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
             if (s.type === 'lower') {
                 if (state.media.hand) {
                     state.media.hand = false;
@@ -1493,6 +1643,12 @@
     $$('[data-noise]').forEach((input) => input.addEventListener('change', () => setNoise(input.checked)));
     $$('[data-open-settings]').forEach((b) => b.addEventListener('click', () => openPanel('settings')));
     $$('[data-react]').forEach((b) => b.addEventListener('click', () => react(b.dataset.react)));
+    $('[data-file-pick]')?.addEventListener('click', () => $('[data-file-input]').click());
+    $('[data-file-input]')?.addEventListener('change', (e) => { uploadFile(e.target.files[0]); e.target.value = ''; });
+    // Glisser-déposer un fichier sur le panneau « Fichiers ».
+    const filesPanel = $('[data-panel-body="files"]');
+    filesPanel?.addEventListener('dragover', (e) => { e.preventDefault(); });
+    filesPanel?.addEventListener('drop', (e) => { e.preventDefault(); uploadFile(e.dataTransfer.files[0]); });
     if ($('[data-poll-form]')) {
         $('[data-poll-form]').addEventListener('submit', createPoll);
         $('[data-poll-add]').addEventListener('click', () => pollOptionInput().focus());

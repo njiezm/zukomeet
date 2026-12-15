@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\PollController;
+use App\Http\Controllers\Api\RoomFileController;
 use App\Http\Controllers\Api\RoomSyncController;
 use App\Http\Controllers\Api\ZukoRoomController;
 use Illuminate\Support\Facades\Route;
@@ -19,7 +20,11 @@ Route::middleware('throttle:meet-sync')->prefix('salle/{room}')->group(function 
 // Fonctions de la réunion qui ne passent pas par chaque échange (sondage…) : même identification, rythme à part.
 Route::middleware('throttle:meet-actions')->prefix('salle/{room}')->group(function () {
     Route::post('sondage', PollController::class);
+    Route::get('fichiers', [RoomFileController::class, 'index']);
+    Route::get('fichiers/{file}', [RoomFileController::class, 'show'])->whereUuid('file');
+    Route::delete('fichiers/{file}', [RoomFileController::class, 'destroy'])->whereUuid('file');
 });
+Route::middleware('throttle:meet-files')->post('salle/{room}/fichiers', [RoomFileController::class, 'store']);
 
 // ZUKO (jeton ZUKOMEET_API_TOKEN).
 Route::middleware(['zuko.api', 'throttle:120,1'])->prefix('v1')->group(function () {

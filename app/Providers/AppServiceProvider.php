@@ -24,5 +24,11 @@ class AppServiceProvider extends ServiceProvider
         // Sondage, fichiers, sous-titres : gestes ponctuels, compté à part des échanges réguliers.
         RateLimiter::for('meet-actions', fn (Request $request) => Limit::perMinute(60)
             ->by((string) ($request->header('X-Participant') ?: $request->ip())));
+
+        // Envois de fichiers : 20 par minute et par participant, 60 par adresse IP (plusieurs onglets).
+        RateLimiter::for('meet-files', fn (Request $request) => [
+            Limit::perMinute(20)->by('p:'.($request->header('X-Participant') ?: $request->ip())),
+            Limit::perMinute(60)->by('ip:'.$request->ip()),
+        ]);
     }
 }

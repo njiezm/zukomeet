@@ -117,6 +117,15 @@
                         </form>
                     @endif
                 </div>
+                <div class="zm-panel-body zm-files" data-panel-body="files">
+                    <p class="small text-white-50">Visibles par les participants de cette réunion seulement, effacés à la fin (24 heures au plus). {{ config('zukomeet.files.max_mb') }} Mo au plus par fichier ; programmes et scripts refusés.</p>
+                    <input type="file" class="visually-hidden" id="zm-file-input" data-file-input tabindex="-1" aria-hidden="true">
+                    <button type="button" class="btn btn-zm w-100" data-file-pick><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Envoyer un fichier</button>
+                    <div class="progress mt-2" data-file-progress role="progressbar" aria-label="Envoi du fichier" aria-valuemin="0" aria-valuemax="100" hidden><div class="progress-bar" style="width: 0%"></div></div>
+                    <p class="small mt-2 mb-2" data-file-status aria-live="polite"></p>
+                    <ul class="zm-files-list" data-files></ul>
+                    <p class="small text-white-50" data-files-empty>Aucun fichier pour l'instant.</p>
+                </div>
                 <div class="zm-panel-body zm-settings" data-panel-body="settings">
                     <h3 class="zm-settings-title">Micro</h3>
                     <div class="form-check form-switch">
@@ -171,6 +180,9 @@
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
                         <li><button class="dropdown-item" type="button" data-blur aria-pressed="false"><i class="fa-solid fa-user-large me-2" aria-hidden="true"></i><span data-blur-label>Flouter l'arrière-plan</span></button></li>
+                        @if (config('zukomeet.files.enabled'))
+                            <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="files"><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Fichiers</button></li>
+                        @endif
                         <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="poll"><i class="fa-solid fa-square-poll-vertical me-2" aria-hidden="true"></i>Sondage</button></li>
                         <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra)</button></li>
                         @if ($isHost)
@@ -192,6 +204,9 @@
             </div>
             <div class="zm-toolbar-side">
                 <button type="button" class="zm-flat" data-open-panel="people" title="Participants"><i class="fa-solid fa-user-group"></i><span class="zm-badge" data-people-count>1</span><span class="zm-badge zm-badge-alert" data-waiting-count hidden></span></button>
+                @if (config('zukomeet.files.enabled'))
+                    <button type="button" class="zm-flat zm-side-extra" data-open-panel="files" title="Fichiers"><i class="fa-solid fa-paperclip" aria-hidden="true"></i><span class="visually-hidden">Fichiers</span><span class="zm-badge zm-badge-alert" data-files-badge hidden></span></button>
+                @endif
                 <button type="button" class="zm-flat zm-side-extra" data-open-panel="poll" title="Sondage"><i class="fa-solid fa-square-poll-vertical" aria-hidden="true"></i><span class="visually-hidden">Sondage</span><span class="zm-badge zm-badge-alert" data-poll-badge hidden>1</span></button>
                 @if ($isHost)
                     <button type="button" class="zm-flat" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>

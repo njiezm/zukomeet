@@ -6,6 +6,7 @@ use App\Models\Signal;
 use App\Services\Backup\DatabaseBackup;
 use App\Services\Health\Heartbeat;
 use App\Services\MeetingLifecycle;
+use App\Services\RoomFiles;
 use App\Services\ZukoEvents;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -26,6 +27,13 @@ Artisan::command('zukomeet:nettoyer', function () {
         ->where('updated_at', '<', now()->subDays(30))->delete();
     $this->info("{$signals} message(s) de mise en relation et {$rooms} salle(s) inactive(s) supprimés.");
 })->purpose('Supprimer les salles inactives et les vieux messages de mise en relation');
+
+Artisan::command('zukomeet:fichiers', function (RoomFiles $files) {
+    $done = $files->purgeExpired();
+    if ($done['expired'] + $done['orphans'] > 0) {
+        $this->info("{$done['expired']} fichier(s) de réunion de plus de ".config('zukomeet.files.keep_hours')." h et {$done['orphans']} fichier(s) orphelin(s) supprimés.");
+    }
+})->purpose('Supprimer les fichiers de réunion trop anciens (24 h au plus) et ceux qui n\'ont plus de salle');
 
 Artisan::command('zukomeet:battement', function (Heartbeat $heartbeat) {
     $heartbeat->beat(Heartbeat::SCHEDULER);
@@ -89,5 +97,6 @@ Artisan::command('zukomeet:evenements', function (MeetingLifecycle $lifecycle, Z
 Schedule::command('zukomeet:battement')->everyMinute();
 Schedule::command('zukomeet:evenements')->everyMinute()->withoutOverlapping(5);
 Schedule::command('zukomeet:nettoyer')->daily();
+Schedule::command('zukomeet:fichiers')->hourly()->withoutOverlapping(30);
 Schedule::command('zukomeet:sauvegarder')->dailyAt((string) config('zukomeet.backup.time'))
     ->timezone((string) config('zukomeet.backup.timezone'))->withoutOverlapping(60);

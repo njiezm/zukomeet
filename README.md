@@ -11,6 +11,8 @@ Visio et appels audio de ZUKO, directement dans le navigateur, sans abonnement �
   l'organisateur la baisse : une personne ou toutes).
 - Sondage rapide de l'organisateur ou d'un co-organisateur : 2 à 5 réponses, un vote par participant, résultats en
   direct, clôture ; effacé à la fin de la réunion.
+- Fichiers partagés entre participants entrés (20 Mo par fichier, programmes et scripts refusés), rangés hors du web
+  et effacés à la fin de la réunion (24 h au plus).
 - Salle d'attente : l'organisateur fait entrer ou refuse chaque invité. Il peut aussi couper un micro, retirer quelqu'un
   ou terminer la réunion pour tous.
 - Co-organisateurs (équipe ZUKO) : mêmes droits que l'organisateur, sans passer par la salle d'attente.
@@ -88,6 +90,7 @@ Commandes :
 - `php artisan zukomeet:restaurer [fichier]` déchiffre une sauvegarde en fichier `.dump` vérifié, pour `pg_restore`.
 - `php artisan zukomeet:evenements` constate départs et fins de réunion, renvoie les évènements en attente.
 - `php artisan zukomeet:nettoyer` supprime les salles inactives depuis 30 jours, les vieux messages et les vieux évènements.
+- `php artisan zukomeet:fichiers` supprime les fichiers de réunion de plus de 24 h (chaque heure, par le cron).
 
 ## Tests
 

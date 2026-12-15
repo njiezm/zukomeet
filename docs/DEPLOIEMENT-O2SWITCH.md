@@ -179,7 +179,8 @@ cd ~/meet.zuko.fr && /usr/local/bin/php -v && /usr/local/bin/php artisan schedul
 ```
 
 `php -v` doit afficher `(cli)`. La liste doit contenir `zukomeet:battement` et `zukomeet:evenements` (chaque minute),
-`zukomeet:sauvegarder` (chaque jour à 03:15, heure de Paris) et `zukomeet:nettoyer` (chaque jour).
+`zukomeet:fichiers` (chaque heure), `zukomeet:sauvegarder` (chaque jour à 03:15, heure de Paris) et `zukomeet:nettoyer`
+(chaque jour).
 
 ## 10. Premier test, ZUKO Meet seul
 
@@ -312,6 +313,34 @@ Réponse attendue une fois le cron en route et la première sauvegarde faite :
 `ok` vaut `false` si la base ne répond pas, si le cron n'est pas passé depuis 10 minutes, ou s'il n'y a pas de
 sauvegarde de moins de 36 heures. ZUKO interroge cette adresse et prévient par e-mail après 3 échecs.
 `outbox_pending` : évènements que ZUKO n'a pas encore reçus (renvoyés chaque minute, 10 essais).
+
+## 17. Fichiers partagés pendant la réunion
+
+Les participants entrés dans une réunion peuvent s'envoyer des fichiers (bouton trombone). Ils sont rangés hors du web,
+dans `storage/app/private/meet-files`, téléchargés seulement par les participants de la réunion, et **effacés à la fin
+de la réunion**, au plus tard après 24 heures (`zukomeet:fichiers`, chaque heure, par le cron). Programmes, scripts,
+pages web et documents à macros sont refusés (nom et contenu).
+
+Réglages (`.env`, valeurs par défaut) :
+
+```dotenv
+ZUKOMEET_FILES_ENABLED=true        # false : plus de bouton, envois refusés
+ZUKOMEET_FILES_MAX_MB=20           # par fichier
+ZUKOMEET_FILES_ROOM_MAX_MB=100     # par réunion
+ZUKOMEET_FILES_TOTAL_MAX_MB=1024   # pour tout ZUKO Meet (hébergement mutualisé)
+ZUKOMEET_FILES_KEEP_HOURS=24       # au plus tard
+ZUKOMEET_FILES_MIN_FREE_MB=500     # envoi refusé s'il reste moins d'espace disque
+```
+
+PHP doit accepter des envois au moins aussi lourds : cPanel → **Sélectionner une version de PHP** → **Options** →
+`upload_max_filesize` = `25M` (ou plus) et `post_max_size` = `30M` (ou plus). Vérifier :
+
+```bash
+/usr/local/bin/php -i | grep -E "upload_max_filesize|post_max_size"     # pour la ligne de commande
+```
+
+Les pages web utilisent les réglages de cPanel (pas forcément ceux de la ligne de commande) : faire un essai avec un
+fichier de 15 Mo dans une réunion. Si l'envoi échoue avec « Fichier trop lourd ou envoi interrompu », c'est cette limite.
 
 ## Mettre à jour plus tard
 
