@@ -35,6 +35,9 @@ return [
         'metered_cache_hours' => (int) env('ZUKOMEET_TURN_METERED_CACHE_HOURS', 4),
     ],
 
+    // Version affichée par la santé (/api/v1/health) ; vide : commit git court.
+    'version' => env('ZUKOMEET_VERSION'),
+
     // Liaison avec ZUKO : jeton de l'API interne (ZUKO crée les salles des rendez-vous « Visio »)
     // et clé des liens signés de connexion unique, différente d'APP_KEY.
     'zuko' => [

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\RoomSyncController;
 use App\Http\Controllers\Api\ZukoRoomController;
 use Illuminate\Support\Facades\Route;
@@ -17,4 +18,5 @@ Route::middleware('throttle:meet-sync')->prefix('salle/{room}')->group(function 
 Route::middleware(['zuko.api', 'throttle:120,1'])->prefix('v1')->group(function () {
     Route::post('rooms', [ZukoRoomController::class, 'store']);
     Route::get('rooms/{room}', [ZukoRoomController::class, 'show']);
+    Route::get('health', HealthController::class);
 });

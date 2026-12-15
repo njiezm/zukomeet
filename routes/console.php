@@ -2,6 +2,7 @@
 
 use App\Models\Room;
 use App\Models\Signal;
+use App\Services\Health\Heartbeat;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
@@ -19,4 +20,10 @@ Artisan::command('zukomeet:nettoyer', function () {
     $this->info("{$signals} message(s) de mise en relation et {$rooms} salle(s) inactive(s) supprimés.");
 })->purpose('Supprimer les salles inactives et les vieux messages de mise en relation');
 
+Artisan::command('zukomeet:battement', function (Heartbeat $heartbeat) {
+    $heartbeat->beat(Heartbeat::SCHEDULER);
+})->purpose('Noter le passage du planificateur (lu par la santé, /api/v1/health)');
+
+// Le cron est obligatoire : battement, évènements vers ZUKO, fin des réunions, sauvegarde.
+Schedule::command('zukomeet:battement')->everyMinute();
 Schedule::command('zukomeet:nettoyer')->daily();
