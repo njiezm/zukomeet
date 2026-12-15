@@ -752,15 +752,70 @@
 
     function openPanel(which) {
         const panel = $('[data-panel]');
-        if (state.panel === which) { panel.hidden = true; state.panel = null; return; }
+        if (state.panel === 'notes' && which !== 'notes') saveNotes(true);
+        if (state.panel === which) { closePanel(); return; }
         state.panel = which;
         panel.hidden = false;
-        $('[data-panel-title]').textContent = which === 'chat' ? 'Messages' : 'Participants';
+        $('[data-panel-title]').textContent = { chat: 'Messages', notes: 'Notes', people: 'Participants' }[which];
         $$('[data-panel-body]').forEach((b) => { b.hidden = b.dataset.panelBody !== which; });
         if (which === 'chat') {
             state.unread = 0;
             $('[data-unread]').hidden = true;
             $('[data-chat-input]').focus();
+        }
+        if (which === 'notes') openNotes();
+    }
+
+    function closePanel() {
+        if (state.panel === 'notes') saveNotes(true);
+        $('[data-panel]').hidden = true;
+        state.panel = null;
+    }
+
+    /* ---------- Notes de l'organisateur ---------- */
+
+    const notes = { loaded: false, dirty: false, unsent: false, timer: null };
+
+    /** Premier affichage : reprend les notes déjà prises (par vous ou un co-organisateur). */
+    async function openNotes() {
+        const area = $('[data-notes]');
+        area.focus();
+        if (notes.loaded) return;
+        const res = await api(cfg.endpoints.notes, {}).catch(() => null);
+        const data = res && res.ok ? await res.json().catch(() => null) : null;
+        if (data && !notes.dirty) area.value = data.notes || '';
+        notes.loaded = !!data;
+        notesStatus(data?.saved_at ? `Enregistré à ${clockText(data.saved_at)}` : '');
+    }
+
+    function clockText(at) { return new Date(at || Date.now()).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }
+
+    function notesStatus(text) { const el = $('[data-notes-status]'); if (el) el.textContent = text; }
+
+    function notesChanged() {
+        notes.dirty = true;
+        notes.unsent = true;
+        notesStatus('Enregistrement…');
+        clearTimeout(notes.timer);
+        notes.timer = setTimeout(() => saveNotes(false), 1200);
+    }
+
+    /** Enregistre les notes ; send : les envoyer aussi dans ZUKO (panneau fermé, départ). */
+    async function saveNotes(send, keepalive) {
+        const area = $('[data-notes]');
+        if (!area || !state.me || !isOrganizer() || (!notes.dirty && !(send && notes.unsent))) return;
+        clearTimeout(notes.timer);
+        const text = area.value;
+        notes.dirty = false;
+        try {
+            const res = await api(cfg.endpoints.notes, { notes: text, send: !!send }, keepalive ? { keepalive: true } : {});
+            if (!res.ok) throw new Error(String(res.status));
+            if (send) notes.unsent = false;
+            notesStatus(`Enregistré à ${clockText()}`);
+        } catch (e) {
+            notes.dirty = true;
+            notesStatus('Pas enregistré : nouvelle tentative dans un instant.');
+            notes.timer = setTimeout(() => saveNotes(send), 5000);
         }
     }
 
@@ -912,6 +967,7 @@
 
     function end(reason) {
         if (state.view === 'ended') return;
+        saveNotes(true, true);
         leave(reason === 'left');
         clearTimeout(state.timer);
         for (const peer of state.peers.values()) peer.close();
@@ -965,7 +1021,8 @@
     $$('[data-leave]').forEach((b) => b.addEventListener('click', () => end('left')));
     $('[data-rejoin]').addEventListener('click', () => location.reload());
     $$('[data-open-panel]').forEach((b) => b.addEventListener('click', () => openPanel(b.dataset.openPanel)));
-    $('[data-panel-close]').addEventListener('click', () => { $('[data-panel]').hidden = true; state.panel = null; });
+    $('[data-panel-close]').addEventListener('click', closePanel);
+    $('[data-notes]')?.addEventListener('input', notesChanged);
     $('[data-copy-link]').addEventListener('click', copyLink);
     if (navigator.share) {
         const share = $('[data-share-link]');
@@ -1014,7 +1071,7 @@
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && state.view === 'call') { keepAwake(); kick(); }
     });
-    window.addEventListener('pagehide', () => leave(false));
+    window.addEventListener('pagehide', () => { saveNotes(true, true); leave(false); });
     navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (state.view === 'prejoin') fillDevices(); });
 
     setInterval(() => {

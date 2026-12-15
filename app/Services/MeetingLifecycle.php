@@ -64,6 +64,7 @@ class MeetingLifecycle
         $summary = $this->summary($room, $endedAt ?? now());
         $room->forceFill(['session_started_at' => null])->save();
         $this->events->roomEnded($room, $summary);
+        app(MeetingNotes::class)->flushOnEnd($room);
 
         return $summary;
     }

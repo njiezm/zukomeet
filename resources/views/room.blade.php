@@ -87,6 +87,13 @@
                         </div>
                     @endif
                 </div>
+                @if ($isHost)
+                    <div class="zm-panel-body zm-notes" data-panel-body="notes">
+                        <label for="zm-notes" class="small text-white-50 mb-2">Visibles par vous et votre équipe seulement. Envoyées dans ZUKO à la fin.</label>
+                        <textarea id="zm-notes" class="form-control" data-notes maxlength="20000" placeholder="Points abordés, décisions, suites à donner…"></textarea>
+                        <p class="small text-white-50 mt-2 mb-0" data-notes-status aria-live="polite"></p>
+                    </div>
+                @endif
                 <div class="zm-panel-body zm-chat" data-panel-body="chat">
                     <ol class="zm-messages" data-messages aria-live="polite"></ol>
                     <form class="zm-chat-form" data-chat-form>
@@ -130,6 +137,9 @@
             </div>
             <div class="zm-toolbar-side">
                 <button type="button" class="zm-flat" data-open-panel="people" title="Participants"><i class="fa-solid fa-user-group"></i><span class="zm-badge" data-people-count>1</span><span class="zm-badge zm-badge-alert" data-waiting-count hidden></span></button>
+                @if ($isHost)
+                    <button type="button" class="zm-flat" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
+                @endif
                 <button type="button" class="zm-flat" data-open-panel="chat" title="Messages"><i class="fa-solid fa-message"></i><span class="zm-badge zm-badge-alert" data-unread hidden></span></button>
             </div>
         </footer>

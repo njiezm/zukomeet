@@ -7,6 +7,8 @@ use App\Models\Participant;
 use App\Models\Room;
 use App\Models\Signal;
 use App\Services\MeetingLifecycle;
+use App\Services\MeetingNotes;
+use App\Services\ZukoEvents;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -184,6 +186,32 @@ class RoomSyncController extends Controller
         ]);
 
         return response()->json(['pushed' => $action['label']]);
+    }
+
+    /**
+     * Notes de l'organisateur : sans « notes », renvoie les notes actuelles ; avec, les enregistre.
+     * « send » : envoyer à ZUKO (panneau fermé, départ) si elles ont changé depuis le dernier envoi.
+     */
+    public function notes(Request $request, Room $room, MeetingNotes $notes): JsonResponse
+    {
+        $me = $this->participant($request, $room);
+        abort_unless($me->isOrganizer() && $me->status === Participant::ADMITTED, 403);
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:'.ZukoEvents::NOTES_MAX],
+            'send' => ['nullable', 'boolean'],
+        ]);
+
+        $sent = false;
+        if ($request->exists('notes')) {
+            $sent = $notes->save($room, $me, (string) ($data['notes'] ?? ''), (bool) ($data['send'] ?? false));
+        }
+
+        return response()->json([
+            'notes' => (string) $room->notes,
+            'author' => $room->notes_author,
+            'saved_at' => $room->notes_updated_at?->toIso8601String(),
+            'sent' => $sent,
+        ]);
     }
 
     /** Départ (bouton « Quitter » ou onglet fermé). */

@@ -12,6 +12,7 @@ Route::middleware('throttle:meet-sync')->prefix('salle/{room}')->group(function 
     Route::post('sync', [RoomSyncController::class, 'sync']);
     Route::post('action', [RoomSyncController::class, 'action']);
     Route::post('quitter', [RoomSyncController::class, 'leave']);
+    Route::post('notes', [RoomSyncController::class, 'notes']);
 });
 
 // ZUKO (jeton ZUKOMEET_API_TOKEN).
