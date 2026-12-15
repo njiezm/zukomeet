@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Participant;
 use App\Models\Room;
 use App\Models\Signal;
+use App\Services\MeetingLifecycle;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -20,6 +21,8 @@ use Illuminate\Validation\Rule;
 class RoomSyncController extends Controller
 {
     private const MAX_SIGNALS_OUT = 200;
+
+    public function __construct(private readonly MeetingLifecycle $lifecycle) {}
 
     public function sync(Request $request, Room $room): JsonResponse
     {
@@ -47,6 +50,16 @@ class RoomSyncController extends Controller
             $changes['media'] = array_intersect_key($data['media'], array_flip(['audio', 'video', 'screen', 'hand'])) + $me->mediaState();
         }
         $me->forceFill($changes)->save();
+        // Donné pour parti (plus de nouvelles depuis 2 minutes) et pourtant de retour : nouvelle arrivée.
+        if ($me->left_event_at !== null) {
+            $me->setRelation('room', $room);
+            if ($me->status === Participant::ADMITTED) {
+                $this->lifecycle->cameBack($me);
+            } else {
+                $me->forceFill(['left_event_at' => null])->save();
+                $this->lifecycle->waiting($me);
+            }
+        }
         if ($room->last_activity_at === null || $room->last_activity_at->lt($now->copy()->subMinute())) {
             $room->forceFill(['last_activity_at' => $now])->save();
         }
@@ -126,14 +139,17 @@ class RoomSyncController extends Controller
                     return response()->json(['message' => 'La réunion est complète : retirez quelqu\'un ou attendez un départ.'], 409);
                 }
                 $target->forceFill(['status' => Participant::ADMITTED, 'admitted_at' => now()])->save();
+                $this->lifecycle->joined($target->setRelation('room', $room));
                 break;
             case 'refuse':
                 if ($target->status === Participant::WAITING) {
                     $target->forceFill(['status' => Participant::REFUSED, 'left_at' => now()])->save();
+                    $this->lifecycle->left($target->setRelation('room', $room));
                 }
                 break;
             case 'remove':
                 $target->forceFill(['status' => Participant::REFUSED, 'left_at' => now()])->save();
+                $this->lifecycle->left($target->setRelation('room', $room));
                 break;
             case 'mute':
                 Signal::query()->create(['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => $target->id, 'type' => 'mute', 'payload' => '{}']);
@@ -148,7 +164,14 @@ class RoomSyncController extends Controller
     {
         $me = $this->participant($request, $room);
         if ($me->status !== Participant::REFUSED) {
-            $me->forceFill(['status' => Participant::LEFT, 'left_at' => now()])->save();
+            $me->forceFill(['status' => Participant::LEFT, 'left_at' => $me->left_at ?? now()])->save();
+        }
+        $this->lifecycle->left($me->setRelation('room', $room));
+
+        // « Quitter » du dernier présent : la réunion est finie tout de suite (sinon, le planificateur
+        // la termine après 2 minutes sans personne, ce qui laisse le temps de recharger la page).
+        if ($request->boolean('hangup') && $room->session_started_at !== null && ! $room->present()->exists()) {
+            $this->lifecycle->end($room);
         }
 
         return response()->noContent();

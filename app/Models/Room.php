@@ -8,11 +8,11 @@ use Illuminate\Support\Str;
 
 class Room extends Model
 {
-    protected $fillable = ['code', 'title', 'host_zuko_user_id', 'host_name', 'lobby', 'max_participants', 'starts_at', 'external_ref', 'created_via', 'last_activity_at'];
+    protected $fillable = ['code', 'title', 'host_zuko_user_id', 'host_name', 'lobby', 'max_participants', 'starts_at', 'external_ref', 'created_via', 'last_activity_at', 'session_started_at'];
 
     protected function casts(): array
     {
-        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime'];
+        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime', 'session_started_at' => 'datetime'];
     }
 
     public function getRouteKeyName(): string
@@ -79,6 +79,17 @@ class Room extends Model
     public function label(): string
     {
         return $this->title ?: 'Réunion '.$this->code;
+    }
+
+    /** Seules les salles créées par ZUKO (external_ref « zuko-… ») envoient des évènements. */
+    public function sendsEvents(): bool
+    {
+        return str_starts_with((string) $this->external_ref, 'zuko-');
+    }
+
+    public function eventsUrl(): string
+    {
+        return $this->getAttribute('events_url') ?: config('zukomeet.zuko.url').'/api/zukomeet/v1/events';
     }
 
     public static function looksLikeCode(string $value): bool

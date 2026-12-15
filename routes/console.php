@@ -1,9 +1,12 @@
 <?php
 
+use App\Models\OutboxEvent;
 use App\Models\Room;
 use App\Models\Signal;
 use App\Services\Backup\DatabaseBackup;
 use App\Services\Health\Heartbeat;
+use App\Services\MeetingLifecycle;
+use App\Services\ZukoEvents;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
@@ -18,6 +21,9 @@ Artisan::command('zukomeet:nettoyer', function () {
     $rooms = Room::query()->where('last_activity_at', '<', now()->subDays((int) config('zukomeet.room_idle_days')))
         ->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '<', now()))
         ->delete();
+    // Évènements remis (ou abandonnés) depuis plus de 30 jours.
+    OutboxEvent::query()->where(fn ($q) => $q->whereNotNull('sent_at')->orWhereNotNull('failed_at'))
+        ->where('updated_at', '<', now()->subDays(30))->delete();
     $this->info("{$signals} message(s) de mise en relation et {$rooms} salle(s) inactive(s) supprimés.");
 })->purpose('Supprimer les salles inactives et les vieux messages de mise en relation');
 
@@ -71,8 +77,17 @@ Artisan::command('zukomeet:restaurer {fichier? : sauvegarde .dump.gz.enc (la plu
     return 0;
 })->purpose('Déchiffrer une sauvegarde en fichier .dump pour pg_restore, après vérification');
 
+Artisan::command('zukomeet:evenements', function (MeetingLifecycle $lifecycle, ZukoEvents $events) {
+    $watch = $lifecycle->watch();
+    $retry = $events->retryDue();
+    if (array_sum($watch) + array_sum($retry) > 0) {
+        $this->info("{$watch['left']} départ(s) constaté(s), {$watch['ended']} réunion(s) terminée(s), {$retry['sent']} évènement(s) renvoyé(s), {$retry['failed']} en échec.");
+    }
+})->purpose('Constater départs et fins de réunion, renvoyer à ZUKO les évènements en attente');
+
 // Le cron est obligatoire : battement, évènements vers ZUKO, fin des réunions, sauvegarde.
 Schedule::command('zukomeet:battement')->everyMinute();
+Schedule::command('zukomeet:evenements')->everyMinute()->withoutOverlapping(5);
 Schedule::command('zukomeet:nettoyer')->daily();
 Schedule::command('zukomeet:sauvegarder')->dailyAt((string) config('zukomeet.backup.time'))
     ->timezone((string) config('zukomeet.backup.timezone'))->withoutOverlapping(60);

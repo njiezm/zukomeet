@@ -6,9 +6,17 @@ use App\Models\Participant;
 use App\Models\Room;
 use App\Support\ZukoUser;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Illuminate\Support\Facades\Http;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Jamais d'appel réel à ZUKO ou à Metered pendant les tests.
+        Http::preventStrayRequests();
+    }
+
     /** Personne connectée depuis ZUKO. */
     protected function asZuko(int $uid = 7, string $name = 'Awa Diop'): static
     {

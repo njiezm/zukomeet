@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\OutboxEvent;
 use App\Models\Participant;
 use App\Services\Health\Heartbeat;
 use App\Services\IceServers;
@@ -64,7 +65,7 @@ class HealthController extends Controller
     /** Évènements à envoyer à ZUKO, pas encore partis. */
     public static function outboxPending(): int
     {
-        return 0;
+        return OutboxEvent::query()->pending()->count();
     }
 
     private function turn(IceServers $ice): string

@@ -865,17 +865,20 @@
         }
     }
 
-    function leave() {
-        if (!state.me) return;
-        fetch(cfg.endpoints.leave, {
+    /* hangup : bouton « Quitter » (la réunion se termine tout de suite si c'était le dernier présent) ;
+       sans : onglet fermé ou rechargé (fin constatée par le serveur au bout de 2 minutes). */
+    function leave(hangup) {
+        if (!state.me) return Promise.resolve(null);
+        return fetch(cfg.endpoints.leave, {
             method: 'POST', keepalive: true,
-            headers: { Accept: 'application/json', 'X-Participant': state.me, 'X-Participant-Token': state.token },
-        }).catch(() => {});
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Participant': state.me, 'X-Participant-Token': state.token },
+            body: JSON.stringify({ hangup: !!hangup }),
+        }).catch(() => null);
     }
 
     function end(reason) {
         if (state.view === 'ended') return;
-        leave();
+        leave(reason === 'left');
         clearTimeout(state.timer);
         for (const peer of state.peers.values()) peer.close();
         state.peers.clear();
@@ -964,7 +967,7 @@
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && state.view === 'call') { keepAwake(); kick(); }
     });
-    window.addEventListener('pagehide', leave);
+    window.addEventListener('pagehide', () => leave(false));
     navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (state.view === 'prejoin') fillDevices(); });
 
     setInterval(() => {

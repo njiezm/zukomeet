@@ -13,13 +13,13 @@ class Participant extends Model
     public const REFUSED = 'refused';
     public const LEFT = 'left';
 
-    protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at'];
+    protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at', 'zuko_user_id', 'left_event_at'];
 
     protected $hidden = ['token_hash'];
 
     protected function casts(): array
     {
-        return ['audio_only' => 'boolean', 'media' => 'array', 'last_seen_at' => 'datetime', 'admitted_at' => 'datetime', 'left_at' => 'datetime'];
+        return ['audio_only' => 'boolean', 'media' => 'array', 'last_seen_at' => 'datetime', 'admitted_at' => 'datetime', 'left_at' => 'datetime', 'left_event_at' => 'datetime'];
     }
 
     public function room(): BelongsTo
@@ -69,6 +69,17 @@ class Participant extends Model
             'screen' => (bool) ($media['screen'] ?? false),
             'hand' => (bool) ($media['hand'] ?? false),
         ];
+    }
+
+    /** Temps passé dans la réunion depuis l'entrée (0 pour qui est resté en salle d'attente). */
+    public function secondsInMeeting(): int
+    {
+        if ($this->admitted_at === null) {
+            return 0;
+        }
+        $end = $this->left_at ?? $this->last_seen_at ?? now();
+
+        return max(0, (int) $this->admitted_at->diffInSeconds($end, false));
     }
 
     /** Ce que les autres navigateurs voient de ce participant. */

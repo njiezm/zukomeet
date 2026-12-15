@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Participant;
 use App\Models\Room;
 use App\Services\IceServers;
+use App\Services\MeetingLifecycle;
 use App\Support\ZukoUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -65,7 +66,7 @@ class RoomController extends Controller
     }
 
     /** Entrer dans la salle : renvoie l'identifiant et le jeton de ce navigateur pour les échanges. */
-    public function join(Request $request, Room $room): JsonResponse
+    public function join(Request $request, Room $room, MeetingLifecycle $lifecycle): JsonResponse
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
@@ -94,8 +95,10 @@ class RoomController extends Controller
             'video' => ! $participant->audio_only && (bool) ($data['video'] ?? true),
             'screen' => false,
             'hand' => false,
-        ]]);
+        ], 'zuko_user_id' => $user['uid'] ?? null]);
         $room->forceFill(['last_activity_at' => now()])->save();
+        $participant->setRelation('room', $room);
+        $participant->status === Participant::WAITING ? $lifecycle->waiting($participant) : $lifecycle->joined($participant);
 
         return response()->json([
             'id' => $participant->public_id,
