@@ -100,6 +100,23 @@
                         <p class="small text-white-50 mt-2 mb-0" data-notes-status aria-live="polite"></p>
                     </div>
                 @endif
+                <div class="zm-panel-body zm-poll" data-panel-body="poll">
+                    <div data-poll-view></div>
+                    <p class="small text-white-50" data-poll-empty>{{ $isHost ? 'Posez une question rapide aux participants : chacun répond une fois, les résultats s\'affichent en direct.' : 'Aucun sondage pour l\'instant.' }}</p>
+                    @if ($isHost)
+                        <form class="zm-poll-form" data-poll-form novalidate>
+                            <label for="zm-poll-question" class="form-label fw-bold">Nouveau sondage</label>
+                            <input id="zm-poll-question" class="form-control mb-3" data-poll-question maxlength="200" placeholder="Votre question" required>
+                            <fieldset>
+                                <legend class="small text-white-50 mb-2">Réponses (2 à 5)</legend>
+                                <div data-poll-options></div>
+                                <button type="button" class="btn btn-sm btn-link px-0" data-poll-add><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Ajouter une réponse</button>
+                            </fieldset>
+                            <div class="alert alert-danger small mt-2 mb-0" data-poll-error role="alert" hidden></div>
+                            <button class="btn btn-zm w-100 mt-3">Lancer le sondage</button>
+                        </form>
+                    @endif
+                </div>
                 <div class="zm-panel-body zm-settings" data-panel-body="settings">
                     <h3 class="zm-settings-title">Micro</h3>
                     <div class="form-check form-switch">
@@ -133,7 +150,19 @@
                 <button type="button" class="zm-round" data-toggle="audio" aria-pressed="true" title="Couper le micro (Ctrl+D)"><i class="fa-solid fa-microphone"></i></button>
                 <button type="button" class="zm-round" data-toggle="video" aria-pressed="true" title="Couper la caméra (Ctrl+E)"><i class="fa-solid fa-video"></i></button>
                 <button type="button" class="zm-round" data-toggle="screen" aria-pressed="false" title="Présenter mon écran"><i class="fa-solid fa-display"></i></button>
-                <button type="button" class="zm-round" data-toggle="hand" aria-pressed="false" title="Lever la main"><i class="fa-solid fa-hand"></i></button>
+                <div class="dropup">
+                    <button type="button" class="zm-round" data-react-button data-bs-toggle="dropdown" aria-expanded="false" title="Réagir ou lever la main"><i class="fa-solid fa-face-smile" aria-hidden="true"></i><span class="visually-hidden">Réagir ou lever la main</span></button>
+                    <div class="dropdown-menu dropdown-menu-dark zm-reactions">
+                        <div class="zm-reaction-row" role="group" aria-label="Réactions, visibles par tous quelques secondes">
+                            <button type="button" class="zm-emoji" data-react="thumbs" title="J'aime" aria-label="J'aime">👍</button>
+                            <button type="button" class="zm-emoji" data-react="clap" title="Applaudir" aria-label="Applaudir">👏</button>
+                            <button type="button" class="zm-emoji" data-react="heart" title="J'adore" aria-label="J'adore">❤️</button>
+                            <button type="button" class="zm-emoji" data-react="laugh" title="Rire" aria-label="Rire">😂</button>
+                            <button type="button" class="zm-emoji" data-react="party" title="Bravo" aria-label="Bravo">🎉</button>
+                        </div>
+                        <button type="button" class="dropdown-item" data-toggle="hand" aria-pressed="false"><span class="me-2" aria-hidden="true">✋</span><span data-hand-label>Lever la main</span></button>
+                    </div>
+                </div>
                 <div class="dropup">
                     <button type="button" class="zm-round" data-bs-toggle="dropdown" aria-expanded="false" title="Plus d'options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
                     <ul class="dropdown-menu dropdown-menu-dark">
@@ -142,6 +171,7 @@
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
                         <li><button class="dropdown-item" type="button" data-blur aria-pressed="false"><i class="fa-solid fa-user-large me-2" aria-hidden="true"></i><span data-blur-label>Flouter l'arrière-plan</span></button></li>
+                        <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="poll"><i class="fa-solid fa-square-poll-vertical me-2" aria-hidden="true"></i>Sondage</button></li>
                         <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra)</button></li>
                         @if ($isHost)
                             <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
@@ -162,6 +192,7 @@
             </div>
             <div class="zm-toolbar-side">
                 <button type="button" class="zm-flat" data-open-panel="people" title="Participants"><i class="fa-solid fa-user-group"></i><span class="zm-badge" data-people-count>1</span><span class="zm-badge zm-badge-alert" data-waiting-count hidden></span></button>
+                <button type="button" class="zm-flat zm-side-extra" data-open-panel="poll" title="Sondage"><i class="fa-solid fa-square-poll-vertical" aria-hidden="true"></i><span class="visually-hidden">Sondage</span><span class="zm-badge zm-badge-alert" data-poll-badge hidden>1</span></button>
                 @if ($isHost)
                     <button type="button" class="zm-flat" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
                 @endif
@@ -212,6 +243,7 @@
     </div>
 
     <div class="zm-toast" data-toast role="status" aria-live="polite" hidden></div>
+    <div class="visually-hidden" data-sr-live aria-live="polite"></div>
 </div>
 
 <template data-tile-template>

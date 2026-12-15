@@ -47,6 +47,8 @@
         // Réglages gardés dans ce navigateur : réduction du bruit (par défaut) et flou d'arrière-plan.
         effects: { noise: localStorage.getItem('zm-noise') !== '0', blur: localStorage.getItem('zm-blur') === '1' },
         blurPipe: null,       // flou en cours : { kind, track, source, stop() }
+        poll: null,           // sondage en cours ou dernier sondage : { id, question, options, closed, my_vote… }
+        lastReaction: 0,
     };
 
     /* ---------- Vues et petits outils ---------- */
@@ -271,7 +273,19 @@
                 btn.title = on ? 'Arrêter de présenter' : 'Présenter mon écran';
                 btn.hidden = !navigator.mediaDevices?.getDisplayMedia;
             }
-            if (what === 'hand') btn.title = on ? 'Baisser la main' : 'Lever la main';
+            if (what === 'hand') {
+                btn.title = on ? 'Baisser la main' : 'Lever la main';
+                const label = btn.querySelector('[data-hand-label]');
+                if (label) label.textContent = on ? 'Baisser la main' : 'Lever la main';
+            }
+        });
+        // Main levée : le bouton des réactions le montre, pour penser à la baisser.
+        $$('[data-react-button]').forEach((btn) => {
+            btn.classList.toggle('is-active', state.media.hand);
+            btn.querySelector('i').className = state.media.hand ? 'fa-solid fa-hand' : 'fa-solid fa-face-smile';
+            const text = state.media.hand ? 'Réagir ou baisser la main (main levée)' : 'Réagir ou lever la main';
+            btn.title = text;
+            btn.querySelector('.visually-hidden').textContent = text;
         });
         refreshEffectsUi();
         updateLocalTile();
@@ -748,9 +762,20 @@
         }
         const list = $('[data-people]');
         const me = { id: state.me, name: $('[data-name]').value + ' (vous)', role: state.role, media: state.media };
-        list.replaceChildren(...[me, ...state.people.values()].map((p) => {
+        const raised = [...state.people.values()].filter((p) => p.media.hand);
+        const lowerAll = $('[data-lower-all]');
+        if (lowerAll) lowerAll.remove();
+        if (isOrganizer() && raised.length > 1) {
+            const b = button(`Baisser toutes les mains (${raised.length})`, 'btn-outline-light zm-lower-all', () => hostAction('lower', null));
+            b.dataset.lowerAll = '';
+            list.before(b);
+        }
+        // Mains levées en premier, dans l'ordre de la liste.
+        const people = [me, ...raised, ...[...state.people.values()].filter((p) => !p.media.hand)];
+        list.replaceChildren(...people.map((p) => {
             const li = personRow(p, 'li');
             if (isOrganizer() && p.id !== state.me) {
+                if (p.media.hand) li.append(iconButton('fa-hand', `Baisser la main de ${p.name}`, () => hostAction('lower', p.id)));
                 if (p.media.audio) li.append(iconButton('fa-microphone-slash', `Couper le micro de ${p.name}`, () => hostAction('mute', p.id)));
                 li.append(iconButton('fa-user-xmark', `Retirer ${p.name} de la réunion`, () => {
                     if (confirm(`Retirer ${p.name} de la réunion ?`)) hostAction('remove', p.id);
@@ -776,6 +801,12 @@
             name.append(s);
         }
         row.append(av, name);
+        if (p.media?.hand) {
+            const h = document.createElement('i');
+            h.className = 'fa-solid fa-hand zm-person-hand me-1';
+            h.title = 'Main levée';
+            row.append(h);
+        }
         if (p.media && !p.media.audio) {
             const i = document.createElement('i');
             i.className = 'fa-solid fa-microphone-slash text-white-50 me-1';
@@ -816,6 +847,11 @@
             renderPeople();
         }
         if (action === 'mute') toast('Le micro de ce participant a été coupé.');
+        if (action === 'lower') {
+            for (const p of state.people.values()) if (!participant || p.id === participant) p.media.hand = false;
+            renderPeople();
+            for (const id of state.people.keys()) updateTile(id);
+        }
         kick();
     }
 
@@ -861,6 +897,217 @@
         o.stop(c.currentTime + 0.35);
     }
 
+    /* ---------- Réactions ---------- */
+
+    // Clé envoyée → [emoji, nom de la réaction, ce que les autres entendent (lecteur d'écran)].
+    const REACTIONS = {
+        thumbs: ['👍', 'J\'aime', 'aime'],
+        clap: ['👏', 'Applaudir', 'applaudit'],
+        heart: ['❤️', 'J\'adore', 'adore'],
+        laugh: ['😂', 'Rire', 'rit'],
+        party: ['🎉', 'Bravo', 'dit bravo'],
+    };
+
+    function react(key) {
+        if (!REACTIONS[key] || state.view !== 'call' || Date.now() - state.lastReaction < 700) return;
+        state.lastReaction = Date.now();
+        state.outbox.push({ to: null, type: 'reaction', payload: key });
+        showReaction(state.me, key, 'Vous');
+        kick(true);
+    }
+
+    /** Réaction affichée quelques secondes sur la tuile de son auteur, et annoncée aux lecteurs d'écran. */
+    function showReaction(id, key, name) {
+        const [emoji, label, verb] = REACTIONS[key] || [];
+        if (!emoji) return;
+        const tile = id === state.me ? localTile : state.peers.get(id)?.tile;
+        if (tile) {
+            const el = document.createElement('div');
+            el.className = 'zm-reaction';
+            el.setAttribute('aria-hidden', 'true');
+            el.textContent = emoji;
+            el.style.setProperty('--zm-x', `${35 + Math.random() * 30}%`);
+            tile.append(el);
+            setTimeout(() => el.remove(), 4000);
+        }
+        announce(id === state.me ? `Réaction envoyée : ${label}` : `${name} ${verb}`);
+    }
+
+    function announce(text) {
+        const el = $('[data-sr-live]');
+        el.textContent = '';
+        setTimeout(() => { el.textContent = text; }, 50);
+    }
+
+    /* ---------- Sondage rapide ---------- */
+
+    async function pollRequest(body) {
+        const res = await api(cfg.endpoints.poll, body).catch(() => null);
+        const data = res ? await res.json().catch(() => ({})) : {};
+        if (data.poll !== undefined) { state.poll = data.poll; renderPoll(); }
+        if (!res || !res.ok) {
+            const first = data.errors ? Object.values(data.errors)[0]?.[0] : null;
+            return { ok: false, message: first || data.message || 'Action impossible : vérifiez votre connexion.' };
+        }
+        return { ok: true };
+    }
+
+    function loadPoll() { return pollRequest({ action: 'show' }); }
+
+    function receivePoll(payload) {
+        const known = state.poll && state.poll.id === payload.id;
+        state.poll = { ...payload, my_vote: known ? state.poll.my_vote : null };
+        if (payload.change === 'created' && state.panel !== 'poll') {
+            $('[data-poll-badge]').hidden = false;
+            toast(`${payload.author} pose une question : ${payload.question}`, { label: 'Répondre', run: () => openPanel('poll') });
+            ping();
+        }
+        if (payload.change === 'closed') announce(`Sondage clos : ${payload.question}`);
+        renderPoll();
+    }
+
+    function renderPoll() {
+        const view = $('[data-poll-view]');
+        const p = state.poll;
+        const form = $('[data-poll-form]');
+        $('[data-poll-empty]').hidden = !!p;
+        view.replaceChildren();
+        if (form) form.hidden = !!p && !p.closed;
+        if (!p) return;
+
+        const q = document.createElement('h3');
+        q.className = 'zm-poll-question';
+        q.textContent = p.question;
+        const by = document.createElement('p');
+        by.className = 'small text-white-50 mb-3';
+        by.textContent = `Sondage de ${p.author}${p.closed ? ' · clos' : ''}`;
+        view.append(q, by);
+
+        const canVote = !p.closed && p.my_vote === null;
+        if (canVote && !isOrganizer()) {
+            // Invités : on répond d'abord, les résultats s'affichent ensuite (pas d'influence).
+            p.options.forEach((o, i) => {
+                const b = button(o.label, 'btn-outline-primary zm-poll-choice', () => vote(i, b));
+                b.classList.remove('ms-1');
+                view.append(b);
+            });
+        } else {
+            // Organisateur : résultats en direct ; tant qu'il n'a pas répondu, chaque ligne est un bouton de vote.
+            p.options.forEach((o, i) => {
+                const row = document.createElement(canVote ? 'button' : 'div');
+                if (canVote) {
+                    row.type = 'button';
+                    row.title = `Répondre « ${o.label} »`;
+                    row.classList.add('zm-poll-choice');
+                    row.addEventListener('click', () => vote(i, row));
+                }
+                row.className = 'zm-poll-result' + (canVote ? ' zm-poll-choice is-votable' : '') + (p.my_vote === i ? ' is-mine' : '');
+                const head = document.createElement('div');
+                head.className = 'zm-poll-result-head';
+                const label = document.createElement('span');
+                label.textContent = o.label + (p.my_vote === i ? ' (votre réponse)' : '');
+                const pct = p.total ? Math.round((o.votes / p.total) * 100) : 0;
+                const count = document.createElement('span');
+                count.className = 'text-white-50 text-nowrap';
+                count.textContent = `${o.votes} · ${pct} %`;
+                head.append(label, count);
+                const bar = document.createElement('div');
+                bar.className = 'zm-poll-bar';
+                bar.setAttribute('role', 'presentation');
+                const fill = document.createElement('span');
+                fill.style.width = `${pct}%`;
+                bar.append(fill);
+                row.append(head, bar);
+                view.append(row);
+            });
+        }
+        const total = document.createElement('p');
+        total.className = 'small text-white-50 mb-2';
+        total.setAttribute('aria-live', 'polite');
+        total.textContent = `${p.total} réponse${p.total > 1 ? 's' : ''}${canVote ? (isOrganizer() ? ' · touchez une réponse pour voter' : ' · résultats après votre réponse') : ''}`;
+        view.append(total);
+        if (isOrganizer() && !p.closed) {
+            const close = button('Clore le sondage', 'btn-outline-secondary w-100', async () => {
+                close.disabled = true;
+                const r = await pollRequest({ action: 'close', poll: p.id });
+                if (!r.ok) { close.disabled = false; toast(r.message); }
+            });
+            close.classList.remove('ms-1');
+            view.append(close);
+        }
+    }
+
+    async function vote(choice, btn) {
+        $$('.zm-poll-choice').forEach((b) => { b.disabled = true; });
+        const r = await pollRequest({ action: 'vote', poll: state.poll.id, choice });
+        if (!r.ok) { toast(r.message); $$('.zm-poll-choice').forEach((b) => { b.disabled = false; }); return; }
+        announce('Merci, votre réponse est enregistrée.');
+        btn?.blur();
+    }
+
+    function pollOptionInput(value = '') {
+        const box = $('[data-poll-options]');
+        const n = box.children.length + 1;
+        const row = document.createElement('div');
+        row.className = 'zm-poll-option';
+        const id = `zm-poll-option-${rid().slice(0, 8)}`;
+        const label = document.createElement('label');
+        label.className = 'visually-hidden';
+        label.htmlFor = id;
+        label.textContent = `Réponse ${n}`;
+        const input = document.createElement('input');
+        input.id = id;
+        input.className = 'form-control form-control-sm';
+        input.maxLength = 80;
+        input.placeholder = `Réponse ${n}`;
+        input.value = value;
+        input.dataset.pollOption = '';
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-sm btn-link text-white-50';
+        remove.title = 'Retirer cette réponse';
+        remove.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i><span class="visually-hidden">Retirer cette réponse</span>';
+        remove.addEventListener('click', () => { row.remove(); refreshPollForm(); });
+        row.append(label, input, remove);
+        box.append(row);
+        refreshPollForm();
+        return input;
+    }
+
+    function refreshPollForm() {
+        const rows = $$('[data-poll-options] .zm-poll-option');
+        rows.forEach((row, i) => {
+            row.querySelector('label').textContent = `Réponse ${i + 1}`;
+            row.querySelector('input').placeholder = `Réponse ${i + 1}`;
+            row.querySelector('button').hidden = rows.length <= 2;
+        });
+        const add = $('[data-poll-add]');
+        if (add) add.hidden = rows.length >= 5;
+    }
+
+    async function createPoll(e) {
+        e.preventDefault();
+        const error = $('[data-poll-error]');
+        const question = $('[data-poll-question]').value.trim();
+        const options = $$('[data-poll-option]').map((i) => i.value.trim()).filter(Boolean);
+        error.hidden = true;
+        if (!question || options.length < 2) {
+            error.textContent = 'Écrivez la question et au moins deux réponses.';
+            error.hidden = false;
+            return;
+        }
+        const submit = e.target.querySelector('button.btn-zm');
+        submit.disabled = true;
+        const r = await pollRequest({ action: 'create', question, options });
+        submit.disabled = false;
+        if (!r.ok) { error.textContent = r.message; error.hidden = false; return; }
+        $('[data-poll-question]').value = '';
+        $('[data-poll-options]').replaceChildren();
+        pollOptionInput();
+        pollOptionInput();
+        toast('Sondage envoyé à tous les participants.');
+    }
+
     /* ---------- Messages ---------- */
 
     function addMessage(name, text, mine, at) {
@@ -897,7 +1144,7 @@
         }
     }
 
-    const PANEL_TITLES = { chat: 'Messages', notes: 'Notes', people: 'Participants', settings: 'Réglages' };
+    const PANEL_TITLES = { chat: 'Messages', notes: 'Notes', people: 'Participants', settings: 'Réglages', poll: 'Sondage' };
 
     function openPanel(which) {
         const panel = $('[data-panel]');
@@ -913,6 +1160,10 @@
             $('[data-chat-input]').focus();
         }
         if (which === 'notes') openNotes();
+        if (which === 'poll') {
+            $('[data-poll-badge]').hidden = true;
+            renderPoll();
+        }
     }
 
     function closePanel() {
@@ -1019,6 +1270,16 @@
             state.after = Math.max(state.after, s.id);
             if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
             if (s.type === 'push') { try { showPush(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'reaction') { if (s.from) showReaction(s.from, s.payload, s.name || 'Quelqu\'un'); continue; }
+            if (s.type === 'poll') { try { receivePoll(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'lower') {
+                if (state.media.hand) {
+                    state.media.hand = false;
+                    refreshLocalUi();
+                    toast('L\'organisateur a baissé votre main.');
+                }
+                continue;
+            }
             if (s.type === 'mute') {
                 if (state.media.audio && audioTrack()) {
                     state.media.audio = false;
@@ -1098,6 +1359,7 @@
         renderPeople();
         keepAwake();
         kick();
+        loadPoll();
         if (isOrganizer() && state.people.size === 0) {
             toast('Vous êtes seul pour l\'instant. Envoyez le lien aux participants.', { label: 'Copier le lien', run: copyLink });
         }
@@ -1230,6 +1492,13 @@
     $$('[data-blur-switch]').forEach((input) => input.addEventListener('change', () => { if (input.checked !== state.effects.blur) toggleBlur(); }));
     $$('[data-noise]').forEach((input) => input.addEventListener('change', () => setNoise(input.checked)));
     $$('[data-open-settings]').forEach((b) => b.addEventListener('click', () => openPanel('settings')));
+    $$('[data-react]').forEach((b) => b.addEventListener('click', () => react(b.dataset.react)));
+    if ($('[data-poll-form]')) {
+        $('[data-poll-form]').addEventListener('submit', createPoll);
+        $('[data-poll-add]').addEventListener('click', () => pollOptionInput().focus());
+        pollOptionInput();
+        pollOptionInput();
+    }
     $$('[data-leave]').forEach((b) => b.addEventListener('click', () => end('left')));
     $('[data-rejoin]').addEventListener('click', () => location.reload());
     $('[data-end-all]')?.addEventListener('click', endForAll);

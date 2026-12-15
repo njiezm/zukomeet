@@ -65,6 +65,8 @@ class MeetingLifecycle
         $room->forceFill(['session_started_at' => null])->save();
         $this->events->roomEnded($room, $summary);
         app(MeetingNotes::class)->flushOnEnd($room);
+        // Ce qui ne sert que pendant la réunion : sondages.
+        $room->polls()->delete();
 
         return $summary;
     }

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\IdentifiesParticipant;
 use App\Http\Controllers\Controller;
 use App\Models\Participant;
 use App\Models\Room;
@@ -22,6 +23,8 @@ use Illuminate\Validation\Rule;
  */
 class RoomSyncController extends Controller
 {
+    use IdentifiesParticipant;
+
     private const MAX_SIGNALS_OUT = 200;
 
     public function __construct(private readonly MeetingLifecycle $lifecycle) {}
@@ -51,6 +54,11 @@ class RoomSyncController extends Controller
         $changes = ['last_seen_at' => $now];
         if (isset($data['media'])) {
             $changes['media'] = array_intersect_key($data['media'], array_flip(['audio', 'video', 'screen', 'hand'])) + $me->mediaState();
+            // Main baissée par l'organisateur, pas encore lue par ce navigateur : elle reste baissée.
+            if (! empty($changes['media']['hand']) && $room->signals()->where('to_participant_id', $me->id)
+                ->where('type', 'lower')->where('id', '>', (int) ($data['after'] ?? 0))->exists()) {
+                $changes['media']['hand'] = false;
+            }
         }
         $me->forceFill($changes)->save();
         // Donné pour parti (plus de nouvelles depuis 2 minutes) et pourtant de retour : nouvelle arrivée.
@@ -119,8 +127,8 @@ class RoomSyncController extends Controller
         abort_unless($me->isOrganizer() && $me->status === Participant::ADMITTED, 403);
 
         $data = $request->validate([
-            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lobby', 'push', 'end'])],
-            'participant' => ['required_unless:action,lobby,push,end', 'nullable', 'uuid'],
+            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lower', 'lobby', 'push', 'end'])],
+            'participant' => ['required_unless:action,lobby,push,end,lower', 'nullable', 'uuid'],
             'value' => ['nullable', 'boolean'],
             'index' => ['required_if:action,push', 'nullable', 'integer', 'min:0'],
         ]);
@@ -141,6 +149,10 @@ class RoomSyncController extends Controller
 
         if ($data['action'] === 'end') {
             return $this->endForAll($room);
+        }
+
+        if ($data['action'] === 'lower') {
+            return $this->lowerHands($room, $me, $data['participant'] ?? null);
         }
 
         $target = $room->participants()->where('public_id', $data['participant'])->firstOrFail();
@@ -173,6 +185,24 @@ class RoomSyncController extends Controller
         }
 
         return response()->json(['participant' => $target->fresh()->toPublic()]);
+    }
+
+    /** Baisser la main d'un participant, ou de tous (sans « participant ») : elle reste baissée chez lui. */
+    private function lowerHands(Room $room, Participant $me, ?string $publicId): JsonResponse
+    {
+        if ($publicId !== null) {
+            $room->participants()->where('public_id', $publicId)->firstOrFail();
+        }
+        $targets = $room->participants()->where('status', Participant::ADMITTED)->where('id', '!=', $me->id)
+            ->when($publicId !== null, fn ($q) => $q->where('public_id', $publicId))->get()
+            ->filter(fn (Participant $p) => $p->mediaState()['hand']);
+
+        foreach ($targets as $target) {
+            $target->forceFill(['media' => ['hand' => false] + $target->mediaState()])->save();
+            Signal::query()->create(['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => $target->id, 'type' => 'lower', 'payload' => '{}']);
+        }
+
+        return response()->json(['lowered' => $targets->count()]);
     }
 
     /** « Terminer pour tous » : chacun voit « la réunion est terminée », et ZUKO reçoit la fin tout de suite. */
@@ -258,29 +288,26 @@ class RoomSyncController extends Controller
         return response()->json(['summary' => $summary ?? ($room->session_started_at !== null ? $this->lifecycle->summary($room) : null)]);
     }
 
-    private function participant(Request $request, Room $room): Participant
-    {
-        $id = (string) $request->header('X-Participant');
-        $token = (string) $request->header('X-Participant-Token');
-        $participant = $id === '' || $token === '' ? null
-            : $room->participants()->where('public_id', $id)->first();
-
-        abort_if($participant === null || ! hash_equals($participant->token_hash, hash('sha256', $token)), 401, 'Participant inconnu.');
-
-        return $participant;
-    }
-
     /** @param  \Illuminate\Support\Collection<string, Participant>  $byPublic */
     private function store(Room $room, Participant $me, array $signals, $byPublic): void
     {
         $rows = [];
         $now = now();
+        $reactions = 0;
         foreach ($signals as $signal) {
             $type = $signal['type'];
             $to = isset($signal['to']) ? $byPublic->get($signal['to']) : null;
 
-            // Liens montrés aux invités : seulement par l'action « push » de l'organisateur, jamais en direct.
-            if ($type === 'push') {
+            // Liens montrés aux invités, mains baissées, sondages : créés par le serveur seulement.
+            if (in_array($type, Signal::SERVER_ONLY, true)) {
+                continue;
+            }
+            // Réaction rapide : à tous, seulement une des réactions prévues, quelques-unes par échange.
+            if ($type === 'reaction') {
+                if (in_array($signal['payload'], Signal::REACTIONS, true) && ++$reactions <= Signal::MAX_REACTIONS_PER_SYNC) {
+                    $rows[] = ['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => null, 'type' => 'reaction', 'payload' => $signal['payload'], 'created_at' => $now];
+                }
+
                 continue;
             }
             if ($type === 'chat') {

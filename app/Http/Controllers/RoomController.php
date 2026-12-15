@@ -69,6 +69,7 @@ class RoomController extends Controller
                     'action' => url('/api/salle/'.$room->code.'/action'),
                     'leave' => url('/api/salle/'.$room->code.'/quitter'),
                     'notes' => url('/api/salle/'.$room->code.'/notes'),
+                    'poll' => url('/api/salle/'.$room->code.'/sondage'),
                 ],
             ],
         ]);

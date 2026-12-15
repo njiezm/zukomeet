@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\HealthController;
+use App\Http\Controllers\Api\PollController;
 use App\Http\Controllers\Api\RoomSyncController;
 use App\Http\Controllers\Api\ZukoRoomController;
 use Illuminate\Support\Facades\Route;
@@ -13,6 +14,11 @@ Route::middleware('throttle:meet-sync')->prefix('salle/{room}')->group(function 
     Route::post('action', [RoomSyncController::class, 'action']);
     Route::post('quitter', [RoomSyncController::class, 'leave']);
     Route::post('notes', [RoomSyncController::class, 'notes']);
+});
+
+// Fonctions de la réunion qui ne passent pas par chaque échange (sondage…) : même identification, rythme à part.
+Route::middleware('throttle:meet-actions')->prefix('salle/{room}')->group(function () {
+    Route::post('sondage', PollController::class);
 });
 
 // ZUKO (jeton ZUKOMEET_API_TOKEN).

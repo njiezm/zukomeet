@@ -49,6 +49,11 @@ class Room extends Model
         return $this->hasMany(Signal::class);
     }
 
+    public function polls(): HasMany
+    {
+        return $this->hasMany(Poll::class);
+    }
+
     public function capacity(): int
     {
         return max(2, min(12, (int) ($this->max_participants ?: config('zukomeet.max_participants'))));

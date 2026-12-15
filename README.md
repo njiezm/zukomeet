@@ -7,6 +7,10 @@ Visio et appels audio de ZUKO, directement dans le navigateur, sans abonnement �
 - Réunions vidéo ou audio jusqu'à 6 personnes (`ZUKOMEET_MAX_PARTICIPANTS`, 12 au plus).
 - Avant d'entrer : aperçu de la caméra, choix du micro et de la caméra, option « audio seulement ».
 - Pendant la réunion : micro, caméra, partage d'écran, main levée, messages à tous, liste des participants, lien d'invitation, plein écran, disposition « intervenant ».
+- Réactions (👍 👏 ❤️ 😂 🎉) visibles quelques secondes chez tous ; main levée jusqu'à ce qu'on la baisse (ou que
+  l'organisateur la baisse : une personne ou toutes).
+- Sondage rapide de l'organisateur ou d'un co-organisateur : 2 à 5 réponses, un vote par participant, résultats en
+  direct, clôture ; effacé à la fin de la réunion.
 - Salle d'attente : l'organisateur fait entrer ou refuse chaque invité. Il peut aussi couper un micro, retirer quelqu'un
   ou terminer la réunion pour tous.
 - Co-organisateurs (équipe ZUKO) : mêmes droits que l'organisateur, sans passer par la salle d'attente.
