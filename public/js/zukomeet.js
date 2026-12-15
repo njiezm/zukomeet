@@ -1863,6 +1863,7 @@
         syncCaptions(!!data.captions, data.me.captions);
         for (const s of data.signals || []) {
             state.after = Math.max(state.after, s.id);
+            if (hooks.signal.has(s.type)) { emitTo(hooks.signal.get(s.type), s); continue; }
             if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
             if (s.type === 'push') { try { showPush(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
             if (s.type === 'action') { try { receiveZukoAction(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
@@ -1898,6 +1899,7 @@
             try { peer.handle(JSON.parse(s.payload)); } catch (e) { /* message illisible */ }
             state.busyUntil = Date.now() + 6000;
         }
+        emit('sync', data);
     }
 
     /* ---------- Entrer, quitter ---------- */
@@ -1959,6 +1961,7 @@
         keepAwake();
         kick();
         loadPoll();
+        emit('call');
         if (isOrganizer() && state.people.size === 0) {
             toast('Vous êtes seul pour l\'instant. Invitez les participants.', { label: 'Message d\'invitation', run: openInvite });
         }
@@ -1982,6 +1985,7 @@
     async function end(reason, summary) {
         if (state.view === 'ended') return;
         const organizer = isOrganizer();
+        emit('end', reason);
         if (reason !== 'closed') saveNotes(true, true);
         const leaving = reason === 'closed' ? Promise.resolve(null) : leave(reason === 'left');
         clearTimeout(state.timer);
@@ -2125,6 +2129,29 @@
             toast('Copie automatique impossible : le texte est sélectionné, copiez-le (appui long ou Ctrl+C).');
         }
     }
+
+    /* ---------- Modules à part (tableau blanc, enregistrement) : petite API window.ZukoMeet ---------- */
+
+    const hooks = { signal: new Map(), sync: [], call: [], end: [] };
+    function emitTo(fn, ...args) { try { fn(...args); } catch (e) { console.warn('ZUKO Meet : module', e); } }
+    function emit(kind, ...args) { hooks[kind].forEach((fn) => emitTo(fn, ...args)); }
+    window.ZukoMeet = {
+        cfg, toast, ask, openDialog, announce, ping, api,
+        isOrganizer: () => isOrganizer(),
+        me: () => state.me,
+        view: () => state.view,
+        myName: () => $('[data-name]').value.trim(),
+        headers: () => participantHeaders(),
+        /** Message à tous par les échanges réguliers (vérifié par le serveur selon son type). */
+        send(type, payload) { state.outbox.push({ to: null, type, payload }); kick(); },
+        localAudio: () => audioTrack(),
+        localScreen: () => state.screen,
+        grid: () => grid,
+        onSignal(type, fn) { hooks.signal.set(type, fn); },
+        onSync(fn) { hooks.sync.push(fn); },
+        onCall(fn) { hooks.call.push(fn); },
+        onEnd(fn) { hooks.end.push(fn); },
+    };
 
     /* ---------- Branchements ---------- */
 

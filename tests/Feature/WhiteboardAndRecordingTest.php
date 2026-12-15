@@ -384,4 +384,19 @@ class WhiteboardAndRecordingTest extends TestCase
         Participant::query()->update(['last_seen_at' => now()]);
         $this->sync($room, $hg)->assertJsonPath('recording', null);
     }
+
+    public function test_room_page_loads_the_board_and_offers_recording_to_organizers_only(): void
+    {
+        $room = $this->room();
+
+        $this->asZuko()->get('/'.$room->code)->assertOk()
+            ->assertSee('js/zukomeet-tableau.js', false)
+            ->assertSee('js/zukomeet-enregistrement.js', false)
+            ->assertSee('data-board-open', false)
+            ->assertSee('data-record-open', false)
+            ->assertSee('"board":"http', false)
+            ->assertSee('"recording":null', false);
+
+        $this->flushSession()->get('/'.$room->code)->assertOk()->assertSee('data-board-open', false)->assertDontSee('data-record-open', false);
+    }
 }
