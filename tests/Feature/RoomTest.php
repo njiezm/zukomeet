@@ -44,6 +44,23 @@ class RoomTest extends TestCase
         $this->from('/')->post('/rejoindre', ['code' => 'abc-defg-hij'])->assertRedirect('/')->assertSessionHasErrors('code');
     }
 
+    public function test_room_page_offers_an_invitation_message_and_no_browser_dialogs(): void
+    {
+        $room = $this->room(['starts_at' => '2026-12-20T10:00:00+01:00']);
+
+        $this->asZuko()->get('/'.$room->code)->assertOk()
+            ->assertSee("Message d'invitation", false)
+            ->assertSee('data-invite-copy', false)
+            ->assertSee('data-ask', false)
+            ->assertDontSee("Copier le lien d'invitation", false)
+            ->assertSee('"hostName":"Awa Diop"', false)
+            ->assertSee('"startsAt":"2026-12-20T', false);
+
+        // Plus aucune fenêtre du navigateur dans le script de la salle : modales et toasts seulement.
+        $script = file_get_contents(public_path('js/zukomeet.js'));
+        $this->assertDoesNotMatchRegularExpression('/(?<![\w.])(alert|confirm|prompt)\s*\(/', $script);
+    }
+
     public function test_room_page_shows_prejoin_and_config(): void
     {
         $room = $this->room();

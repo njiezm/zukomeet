@@ -54,6 +54,9 @@ class RoomController extends Controller
                 'code' => $room->code,
                 'title' => $room->label(),
                 'url' => $room->url(),
+                // Message d'invitation : organisateur et heure prévue (si la réunion est programmée).
+                'hostName' => $room->host_name,
+                'startsAt' => $room->starts_at?->toIso8601String(),
                 'isHost' => $organizer,
                 'role' => $role ?? 'guest',
                 'lobby' => $room->hasLobby(),

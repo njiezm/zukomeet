@@ -204,13 +204,15 @@
                 <div class="dropup">
                     <button type="button" class="zm-round" data-bs-toggle="dropdown" aria-expanded="false" title="Plus d'options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
                     <ul class="dropdown-menu dropdown-menu-dark">
-                        <li><button class="dropdown-item" type="button" data-copy-link><i class="fa-solid fa-link me-2"></i>Copier le lien d'invitation</button></li>
-                        <li><button class="dropdown-item" type="button" data-share-link hidden><i class="fa-solid fa-share-nodes me-2"></i>Partager le lien</button></li>
+                        <li><button class="dropdown-item" type="button" data-invite-open><i class="fa-solid fa-envelope-open-text me-2" aria-hidden="true"></i>Message d'invitation</button></li>
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
                         <li><button class="dropdown-item" type="button" data-blur aria-pressed="false"><i class="fa-solid fa-user-large me-2" aria-hidden="true"></i><span data-blur-label>Flouter l'arrière-plan</span></button></li>
                         @if (config('zukomeet.files.enabled'))
                             <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="files"><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Fichiers</button></li>
+                        @endif
+                        @if ($isHost)
+                            <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="notes"><i class="fa-solid fa-pen-to-square me-2" aria-hidden="true"></i>Notes</button></li>
                         @endif
                         <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="poll"><i class="fa-solid fa-square-poll-vertical me-2" aria-hidden="true"></i>Sondage</button></li>
                         <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra, sous-titres)</button></li>
@@ -239,7 +241,7 @@
                 @endif
                 <button type="button" class="zm-flat zm-side-extra" data-open-panel="poll" title="Sondage"><i class="fa-solid fa-square-poll-vertical" aria-hidden="true"></i><span class="visually-hidden">Sondage</span><span class="zm-badge zm-badge-alert" data-poll-badge hidden>1</span></button>
                 @if ($isHost)
-                    <button type="button" class="zm-flat" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
+                    <button type="button" class="zm-flat zm-side-extra" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
                 @endif
                 <button type="button" class="zm-flat" data-captions-toggle aria-pressed="false" title="Afficher les sous-titres" hidden><i class="fa-solid fa-closed-captioning" aria-hidden="true"></i><span class="visually-hidden">Afficher les sous-titres</span></button>
                 <button type="button" class="zm-flat" data-open-panel="chat" title="Messages"><i class="fa-solid fa-message"></i><span class="zm-badge zm-badge-alert" data-unread hidden></span></button>
@@ -301,6 +303,42 @@
             <div class="d-flex gap-2 justify-content-center">
                 <button type="button" class="btn btn-zm btn-lg" data-consent-yes>Accepter</button>
                 <button type="button" class="btn btn-outline-secondary btn-lg" data-consent-no>Refuser</button>
+            </div>
+        </div>
+    </div>
+
+    {{-- Confirmation (retirer, terminer…) : remplace les fenêtres du navigateur. --}}
+    <div class="zm-push" data-ask role="alertdialog" aria-modal="true" aria-labelledby="zm-ask-title" aria-describedby="zm-ask-text" hidden>
+        <div class="zm-push-card">
+            <h2 class="h4 mb-3" id="zm-ask-title" data-ask-title></h2>
+            <p class="mb-4" id="zm-ask-text" data-ask-text></p>
+            <div class="d-flex gap-2 justify-content-center flex-wrap">
+                <button type="button" class="btn btn-outline-secondary btn-lg" data-ask-no>Annuler</button>
+                <button type="button" class="btn btn-danger btn-lg" data-ask-yes>Confirmer</button>
+            </div>
+        </div>
+    </div>
+
+    {{-- Message d'invitation : texte prêt à envoyer, modifiable. --}}
+    <div class="zm-push" data-invite role="dialog" aria-modal="true" aria-labelledby="zm-invite-title" hidden>
+        <div class="zm-push-card zm-invite-card">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                <h2 class="h4 mb-0" id="zm-invite-title"><i class="fa-solid fa-envelope-open-text me-2" aria-hidden="true"></i>Message d'invitation</h2>
+                <button type="button" class="zm-banner-close" data-invite-close title="Fermer"><i class="fa-solid fa-xmark" aria-hidden="true"></i><span class="visually-hidden">Fermer</span></button>
+            </div>
+            <p class="small text-secondary mb-3">Modifiez le texte si besoin, puis envoyez-le aux participants.</p>
+            <label for="zm-invite-text" class="visually-hidden">Texte de l'invitation</label>
+            <textarea id="zm-invite-text" class="form-control mb-3" rows="9" data-invite-text spellcheck="true"></textarea>
+            <div class="zm-invite-actions">
+                <button type="button" class="btn btn-zm" data-invite-copy><i class="fa-solid fa-copy me-2" aria-hidden="true"></i>Copier le message</button>
+                <button type="button" class="btn btn-outline-primary" data-invite-share hidden><i class="fa-solid fa-share-nodes me-2" aria-hidden="true"></i>Partager…</button>
+                <a class="btn btn-outline-primary" data-invite-whatsapp target="_blank" rel="noopener"><i class="fa-solid fa-comment-dots me-2" aria-hidden="true"></i>WhatsApp</a>
+                <a class="btn btn-outline-primary" data-invite-sms><i class="fa-solid fa-comment-sms me-2" aria-hidden="true"></i>SMS</a>
+                <a class="btn btn-outline-primary" data-invite-mail><i class="fa-solid fa-envelope me-2" aria-hidden="true"></i>E-mail</a>
+            </div>
+            <div class="d-flex justify-content-between flex-wrap gap-2 mt-3">
+                <button type="button" class="btn btn-link btn-sm px-0" data-invite-link><i class="fa-solid fa-link me-1" aria-hidden="true"></i>Copier seulement le lien</button>
+                <button type="button" class="btn btn-link btn-sm px-0 text-secondary" data-invite-reset><i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Texte d'origine</button>
             </div>
         </div>
     </div>
