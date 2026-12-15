@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\RoomController;
 use Illuminate\Support\Facades\Route;
@@ -20,4 +21,6 @@ Route::get('/p/{slug}', [RoomController::class, 'showPersonal'])->where('slug', 
 
 Route::pattern('room', '[a-z]{3}-[a-z]{4}-[a-z]{3}');
 Route::get('/{room}', [RoomController::class, 'show'])->name('rooms.show');
+// Réunion programmée : fichier pour l'agenda (Outlook, Apple, Google…).
+Route::get('/{room}/agenda.ics', CalendarController::class)->name('rooms.ics')->middleware('throttle:30,1');
 Route::post('/{room}/rejoindre', [RoomController::class, 'join'])->name('rooms.join')->middleware('throttle:30,1');

@@ -119,6 +119,7 @@ class RoomSyncController extends Controller
             'capacity' => $room->capacity(),
             'lobby' => $room->hasLobby(),
             'captions' => (bool) $room->captions_enabled,
+            'locked' => (bool) $room->locked,
         ]);
     }
 
@@ -129,8 +130,8 @@ class RoomSyncController extends Controller
         abort_unless($me->isOrganizer() && $me->status === Participant::ADMITTED, 403);
 
         $data = $request->validate([
-            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lower', 'lobby', 'push', 'end', 'captions'])],
-            'participant' => ['required_unless:action,lobby,push,end,lower,captions', 'nullable', 'uuid'],
+            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lower', 'lobby', 'push', 'end', 'captions', 'lock', 'mute_all'])],
+            'participant' => ['required_unless:action,lobby,push,end,lower,captions,lock,mute_all', 'nullable', 'uuid'],
             'value' => ['nullable', 'boolean'],
             'index' => ['required_if:action,push', 'nullable', 'integer', 'min:0'],
         ]);
@@ -155,6 +156,17 @@ class RoomSyncController extends Controller
 
         if ($data['action'] === 'lower') {
             return $this->lowerHands($room, $me, $data['participant'] ?? null);
+        }
+
+        if ($data['action'] === 'lock') {
+            // Verrou : plus personne de nouveau n'entre ; les présents restent (levé à la fin de la réunion).
+            $room->forceFill(['locked' => (bool) ($data['value'] ?? false)])->save();
+
+            return response()->json(['locked' => (bool) $room->locked]);
+        }
+
+        if ($data['action'] === 'mute_all') {
+            return $this->muteAll($room, $me);
         }
 
         if ($data['action'] === 'captions') {
@@ -193,6 +205,22 @@ class RoomSyncController extends Controller
         }
 
         return response()->json(['participant' => $target->fresh()->toPublic()]);
+    }
+
+    /** Couper tous les micros (sauf le sien) : chacun reçoit la même demande que pour une coupure individuelle. */
+    private function muteAll(Room $room, Participant $me): JsonResponse
+    {
+        $targets = $room->participants()->where('status', Participant::ADMITTED)->where('id', '!=', $me->id)->get()
+            ->filter(fn (Participant $p) => $p->isPresent());
+        $now = now();
+        if ($targets->isNotEmpty()) {
+            Signal::query()->insert($targets->map(fn (Participant $p) => [
+                'room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => $p->id,
+                'type' => 'mute', 'payload' => '{"all":true}', 'created_at' => $now,
+            ])->values()->all());
+        }
+
+        return response()->json(['muted' => $targets->filter(fn (Participant $p) => $p->mediaState()['audio'])->count(), 'asked' => $targets->count()]);
     }
 
     /** Baisser la main d'un participant, ou de tous (sans « participant ») : elle reste baissée chez lui. */

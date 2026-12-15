@@ -56,6 +56,18 @@ class ZukoEvents
         return $this->emit($room, 'room.ended', null, $summary);
     }
 
+    /** Note de satisfaction d'un invité (contrat § 9) : commentaire absent s'il est vide. */
+    public function feedbackSubmitted(Participant $participant, int $rating, ?string $comment): ?OutboxEvent
+    {
+        $data = ['rating' => $rating];
+        if ($comment !== null && $comment !== '') {
+            $data['comment'] = mb_substr($comment, 0, 500);
+        }
+        $data['participant'] = ['id' => $participant->id, 'name' => $participant->name];
+
+        return $this->emit($participant->room, 'feedback.submitted', $participant, $data);
+    }
+
     public function notesSaved(Room $room, string $notes, string $author): ?OutboxEvent
     {
         return $this->emit($room, 'notes.saved', null, ['notes' => mb_substr($notes, 0, self::NOTES_MAX), 'author' => $author]);

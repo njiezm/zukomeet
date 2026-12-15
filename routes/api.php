@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\CaptionsController;
+use App\Http\Controllers\Api\FeedbackController;
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\PollController;
 use App\Http\Controllers\Api\RoomFileController;
@@ -23,6 +24,8 @@ Route::middleware('throttle:meet-sync')->prefix('salle/{room}')->group(function 
 Route::middleware('throttle:meet-actions')->prefix('salle/{room}')->group(function () {
     Route::post('sondage', PollController::class);
     Route::post('sous-titres', CaptionsController::class);
+    // Note de satisfaction d'un invité, à la fin (une par participant).
+    Route::post('avis', FeedbackController::class)->middleware('throttle:meet-feedback');
     Route::get('fichiers', [RoomFileController::class, 'index']);
     Route::get('fichiers/{file}', [RoomFileController::class, 'show'])->whereUuid('file');
     Route::delete('fichiers/{file}', [RoomFileController::class, 'destroy'])->whereUuid('file');
