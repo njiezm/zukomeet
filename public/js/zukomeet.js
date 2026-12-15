@@ -44,6 +44,9 @@
         autoPinned: false,
         layout: 'grid',
         wakeLock: null,
+        // Réglages gardés dans ce navigateur : réduction du bruit (par défaut) et flou d'arrière-plan.
+        effects: { noise: localStorage.getItem('zm-noise') !== '0', blur: localStorage.getItem('zm-blur') === '1' },
+        blurPipe: null,       // flou en cours : { kind, track, source, stop() }
     };
 
     /* ---------- Vues et petits outils ---------- */
@@ -98,10 +101,27 @@
 
     function audioTrack() { return state.local?.getAudioTracks()[0] || null; }
     function cameraTrack() { return state.local?.getVideoTracks()[0] || null; }
-    function outgoingVideo() { return state.screen?.getVideoTracks()[0] || (state.media.video ? cameraTrack() : null); }
+    /* Image de la caméra telle qu'envoyée : floutée si le flou est actif. */
+    function cameraOut() {
+        const cam = cameraTrack();
+        return cam && state.blurPipe?.source === cam ? state.blurPipe.track : cam;
+    }
+    function outgoingVideo() { return state.screen?.getVideoTracks()[0] || (state.media.video ? cameraOut() : null); }
 
+    let viewStream = null;
+    /** Flux montré dans l'aperçu et la tuile « vous » (image floutée comprise). */
+    function localView() {
+        const track = cameraOut();
+        if (!track) return null;
+        if (viewStream?.getVideoTracks()[0] !== track) viewStream = new MediaStream([track]);
+        return viewStream;
+    }
+
+    /* L'annulation d'écho reste toujours active (sans elle, les autres s'entendent en écho) ;
+       « Réduire le bruit » règle la suppression du bruit et le réglage automatique du volume. */
     function audioConstraints() {
-        return { deviceId: state.devices.audioinput ? { exact: state.devices.audioinput } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+        const noise = state.effects.noise;
+        return { deviceId: state.devices.audioinput ? { exact: state.devices.audioinput } : undefined, echoCancellation: true, noiseSuppression: noise, autoGainControl: noise };
     }
     function videoConstraints() {
         return {
@@ -163,6 +183,7 @@
         await fillDevices();
         watchLevel();
         refreshLocalUi();
+        applyBlur();
     }
 
     function stopTracks(stream) { stream?.getTracks().forEach((t) => t.stop()); }
@@ -227,7 +248,7 @@
     function refreshLocalUi() {
         const preview = $('[data-preview]');
         const cam = cameraTrack();
-        const source = cam ? state.local : null;
+        const source = cam ? localView() : null;
         if (preview.srcObject !== source) preview.srcObject = source;
         $('[data-preview-off]').hidden = !!cam && state.media.video;
         $$('[data-toggle]').forEach((btn) => {
@@ -252,6 +273,7 @@
             }
             if (what === 'hand') btn.title = on ? 'Baisser la main' : 'Lever la main';
         });
+        refreshEffectsUi();
         updateLocalTile();
     }
 
@@ -278,6 +300,7 @@
             state.media.video = false;
             const cam = cameraTrack();
             if (cam) { cam.stop(); state.local.removeTrack(cam); }
+            stopBlur();
             sendVideoToAll();
             return;
         }
@@ -289,6 +312,7 @@
             state.media.video = true;
             state.audioOnly = false;
             sendVideoToAll();
+            applyBlur();
         } catch (e) {
             toast(mediaErrorText(e));
         }
@@ -328,6 +352,129 @@
         const bitrate = screen ? (n <= 2 ? 2500000 : 1200000) : [0, 1500000, 900000, 650000, 450000][Math.min(n, 4)];
         const scale = screen ? 1 : (n <= 2 ? 1 : n === 3 ? 1.5 : 2);
         for (const peer of state.peers.values()) peer.setQuality(bitrate, scale);
+    }
+
+    /* ---------- Flou d'arrière-plan et réduction du bruit ---------- */
+
+    const effects = window.ZukoEffects || { support: () => ({ available: false, reason: 'Le flou d\'arrière-plan n\'a pas pu être chargé.' }), blur: () => Promise.reject(new Error('absent')) };
+    let blurRun = 0;
+    let blurLoading = false;
+
+    function stopBlur() {
+        blurRun++;
+        state.blurPipe?.stop();
+        state.blurPipe = null;
+    }
+
+    /** Met le flou en accord avec le réglage et la caméra actuelle (démarrage, changement de caméra, arrêt). */
+    async function applyBlur() {
+        const cam = cameraTrack();
+        const want = state.effects.blur && !!cam && state.media.video && effects.support(cam).available;
+        if (state.blurPipe && (!want || state.blurPipe.source !== cam)) {
+            stopBlur();
+            sendVideoToAll();
+        }
+        if (!want || state.blurPipe) { refreshLocalUi(); return; }
+        const run = ++blurRun;
+        blurLoading = true;
+        refreshEffectsUi();
+        try {
+            const pipe = await effects.blur(cam, { onTrouble: blurTrouble });
+            if (run !== blurRun || cameraTrack() !== cam) { pipe.stop(); return; }
+            state.blurPipe = pipe;
+        } catch (e) {
+            if (run !== blurRun) return;
+            console.warn('ZUKO Meet : flou impossible', e);
+            setBlurPref(false);
+            toast('Le flou d\'arrière-plan n\'a pas pu démarrer sur cet appareil.');
+        } finally {
+            if (run === blurRun) blurLoading = false;
+        }
+        sendVideoToAll();
+        refreshLocalUi();
+    }
+
+    function blurTrouble(why) {
+        setBlurPref(false);
+        stopBlur();
+        sendVideoToAll();
+        refreshLocalUi();
+        toast(why === 'slow' ? 'Votre appareil a du mal à flouter l\'arrière-plan : le flou est coupé pour garder une image fluide.' : 'Le flou d\'arrière-plan s\'est arrêté.');
+    }
+
+    function setBlurPref(on) {
+        state.effects.blur = on;
+        localStorage.setItem('zm-blur', on ? '1' : '0');
+    }
+
+    function toggleBlur() {
+        const cam = cameraTrack();
+        if (!effects.support(cam).available) return;
+        setBlurPref(!state.effects.blur);
+        if (state.effects.blur && (!cam || !state.media.video)) toast('Le flou s\'appliquera quand votre caméra sera allumée.');
+        else if (state.effects.blur && !effects.support(cam).native) toast('Flou en préparation… L\'image reste sur votre appareil.');
+        applyBlur();
+    }
+
+    function refreshEffectsUi() {
+        const support = effects.support(cameraTrack());
+        const on = state.effects.blur && support.available;
+        $$('[data-blur]').forEach((btn) => {
+            btn.disabled = !support.available || blurLoading;
+            btn.setAttribute('aria-pressed', String(on));
+            btn.classList.toggle('is-active', on);
+            const label = !support.available ? support.reason : on ? 'Ne plus flouter l\'arrière-plan' : 'Flouter l\'arrière-plan';
+            btn.title = label;
+            const text = btn.querySelector('[data-blur-label]');
+            if (text) text.textContent = on ? 'Ne plus flouter l\'arrière-plan' : 'Flouter l\'arrière-plan';
+            const hidden = btn.querySelector('.visually-hidden');
+            if (hidden) hidden.textContent = label;
+        });
+        $$('[data-blur-switch]').forEach((input) => {
+            input.checked = on;
+            input.disabled = !support.available || blurLoading;
+        });
+        $$('[data-blur-note]').forEach((el) => {
+            el.textContent = !support.available ? support.reason
+                : blurLoading ? 'Préparation du flou…'
+                    : support.native ? 'Flou fait par votre caméra.' : 'Calculé sur votre appareil : l\'image ne le quitte pas.';
+        });
+        $$('[data-noise]').forEach((input) => { input.checked = state.effects.noise; });
+        $$('[data-blur-missing]').forEach((el) => {
+            el.hidden = support.available;
+            el.textContent = support.reason;
+        });
+    }
+
+    /** Réduction du bruit : réglée sur le micro en cours, ou micro rouvert si le navigateur ne sait pas la changer. */
+    async function setNoise(on) {
+        state.effects.noise = on;
+        localStorage.setItem('zm-noise', on ? '1' : '0');
+        refreshEffectsUi();
+        const a = audioTrack();
+        if (!a) return;
+        const wanted = audioConstraints();
+        delete wanted.deviceId;
+        try {
+            await a.applyConstraints(wanted);
+            const s = a.getSettings();
+            if (s.noiseSuppression === undefined || s.noiseSuppression === on) {
+                toast(on ? 'Réduction du bruit activée.' : 'Réduction du bruit désactivée.');
+                return;
+            }
+        } catch (e) { /* on rouvre le micro */ }
+        try {
+            const fresh = (await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() })).getAudioTracks()[0];
+            fresh.enabled = state.media.audio;
+            state.local.removeTrack(a);
+            a.stop();
+            state.local.addTrack(fresh);
+            for (const peer of state.peers.values()) peer.audioSender?.replaceTrack(fresh).catch(() => {});
+            if (state.view === 'call') meter('local', state.local, localTile); else watchLevel();
+            toast(on ? 'Réduction du bruit activée.' : 'Réduction du bruit désactivée.');
+        } catch (e) {
+            toast('Réglage du micro impossible pour le moment.');
+        }
     }
 
     /* ---------- Connexion avec un autre participant ---------- */
@@ -496,7 +643,7 @@
         if (!localTile) return;
         const video = localTile.querySelector('video');
         const track = outgoingVideo();
-        const stream = state.screen || (track ? state.local : null);
+        const stream = state.screen || (track ? localView() : null);
         if (video.srcObject !== stream) video.srcObject = stream;
         localTile.classList.toggle('is-mirrored', !state.screen);
         localTile.classList.toggle('no-video', !track);
@@ -750,13 +897,15 @@
         }
     }
 
+    const PANEL_TITLES = { chat: 'Messages', notes: 'Notes', people: 'Participants', settings: 'Réglages' };
+
     function openPanel(which) {
         const panel = $('[data-panel]');
         if (state.panel === 'notes' && which !== 'notes') saveNotes(true);
         if (state.panel === which) { closePanel(); return; }
         state.panel = which;
         panel.hidden = false;
-        $('[data-panel-title]').textContent = { chat: 'Messages', notes: 'Notes', people: 'Participants' }[which];
+        $('[data-panel-title]').textContent = PANEL_TITLES[which] || '';
         $$('[data-panel-body]').forEach((b) => { b.hidden = b.dataset.panelBody !== which; });
         if (which === 'chat') {
             state.unread = 0;
@@ -978,6 +1127,7 @@
         for (const peer of state.peers.values()) peer.close();
         state.peers.clear();
         state.people.clear();
+        stopBlur();
         stopTracks(state.local);
         stopTracks(state.screen);
         state.me = null;
@@ -1076,6 +1226,10 @@
         await startPreview();
     }));
     $('[data-name]').addEventListener('input', () => updateLocalTile());
+    $$('[data-blur]').forEach((b) => b.addEventListener('click', toggleBlur));
+    $$('[data-blur-switch]').forEach((input) => input.addEventListener('change', () => { if (input.checked !== state.effects.blur) toggleBlur(); }));
+    $$('[data-noise]').forEach((input) => input.addEventListener('change', () => setNoise(input.checked)));
+    $$('[data-open-settings]').forEach((b) => b.addEventListener('click', () => openPanel('settings')));
     $$('[data-leave]').forEach((b) => b.addEventListener('click', () => end('left')));
     $('[data-rejoin]').addEventListener('click', () => location.reload());
     $('[data-end-all]')?.addEventListener('click', endForAll);

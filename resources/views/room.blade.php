@@ -17,6 +17,7 @@
                 <div class="zm-preview-tools">
                     <button type="button" class="zm-round" data-toggle="audio" aria-pressed="true" title="Couper le micro"><i class="fa-solid fa-microphone"></i></button>
                     <button type="button" class="zm-round" data-toggle="video" aria-pressed="true" title="Couper la caméra"><i class="fa-solid fa-video"></i></button>
+                    <button type="button" class="zm-round" data-blur aria-pressed="false" title="Flouter l'arrière-plan"><i class="fa-solid fa-user-large" aria-hidden="true"></i><span class="visually-hidden">Flouter l'arrière-plan</span></button>
                 </div>
                 <div class="zm-level" data-level aria-hidden="true"><span></span></div>
             </div>
@@ -34,10 +35,15 @@
                 <label for="zm-name" class="form-label">Votre nom</label>
                 <input id="zm-name" class="form-control form-control-lg mb-3" data-name maxlength="80" autocomplete="name" value="{{ $user['name'] ?? '' }}" required>
 
-                <div class="form-check form-switch mb-4">
+                <div class="form-check form-switch mb-2">
                     <input class="form-check-input" type="checkbox" role="switch" id="zm-audio-only" data-audio-only>
                     <label class="form-check-label" for="zm-audio-only">Appel audio seulement <span class="text-white-50">(sans caméra, moins de données)</span></label>
                 </div>
+                <div class="form-check form-switch mb-4">
+                    <input class="form-check-input" type="checkbox" role="switch" id="zm-noise" data-noise checked>
+                    <label class="form-check-label" for="zm-noise">Réduire le bruit <span class="text-white-50">(clavier, ventilation, rue)</span></label>
+                </div>
+                <p class="small text-white-50 mt-n3 mb-4" data-blur-missing hidden></p>
 
                 <div class="zm-devices mb-4">
                     <label class="form-label small text-white-50 mb-1" for="zm-mic">Micro</label>
@@ -94,6 +100,20 @@
                         <p class="small text-white-50 mt-2 mb-0" data-notes-status aria-live="polite"></p>
                     </div>
                 @endif
+                <div class="zm-panel-body zm-settings" data-panel-body="settings">
+                    <h3 class="zm-settings-title">Micro</h3>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="zm-noise-call" data-noise checked>
+                        <label class="form-check-label" for="zm-noise-call">Réduire le bruit</label>
+                    </div>
+                    <p class="small text-white-50">Atténue le clavier, la ventilation, la rue. L'annulation d'écho reste toujours active.</p>
+                    <h3 class="zm-settings-title">Caméra</h3>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="zm-blur-call" data-blur-switch>
+                        <label class="form-check-label" for="zm-blur-call">Flouter l'arrière-plan</label>
+                    </div>
+                    <p class="small text-white-50" data-blur-note aria-live="polite"></p>
+                </div>
                 <div class="zm-panel-body zm-chat" data-panel-body="chat">
                     <ol class="zm-messages" data-messages aria-live="polite"></ol>
                     <form class="zm-chat-form" data-chat-form>
@@ -121,6 +141,8 @@
                         <li><button class="dropdown-item" type="button" data-share-link hidden><i class="fa-solid fa-share-nodes me-2"></i>Partager le lien</button></li>
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
+                        <li><button class="dropdown-item" type="button" data-blur aria-pressed="false"><i class="fa-solid fa-user-large me-2" aria-hidden="true"></i><span data-blur-label>Flouter l'arrière-plan</span></button></li>
+                        <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra)</button></li>
                         @if ($isHost)
                             <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
                         @endif
@@ -206,5 +228,6 @@
 @endsection
 
 @push('scripts')
+<script src="{{ asset('js/zukomeet-effects.js') }}?v={{ @filemtime(public_path('js/zukomeet-effects.js')) }}" data-base="{{ asset('vendor/mediapipe') }}/"></script>
 <script src="{{ asset('js/zukomeet.js') }}?v={{ @filemtime(public_path('js/zukomeet.js')) }}"></script>
 @endpush

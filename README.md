@@ -16,6 +16,9 @@ Visio et appels audio de ZUKO, directement dans le navigateur, sans abonnement �
   invités avec un bouton « Ouvrir ».
 - Écran de fin : durée, participants et suites à donner pour l'organisateur ; « Merci » pour les invités.
 - Page **Tester mon matériel** (`/test`) : caméra, micro, haut-parleur, connexion et relais.
+- Réduction du bruit (activée par défaut, réglable avant d'entrer, dans « Réglages » et sur `/test`) et flou
+  d'arrière-plan : flou de la caméra si le système le propose, sinon calculé dans le navigateur (MediaPipe hébergé
+  dans `public/vendor/mediapipe`, licence Apache 2.0 : l'image ne quitte jamais l'appareil).
 - Application installable (PWA) avec une page hors ligne.
 
 ## Comment ça marche

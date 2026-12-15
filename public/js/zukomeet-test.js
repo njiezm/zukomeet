@@ -80,7 +80,9 @@
         const camId = $('[data-device="videoinput"]').value;
         const micId = $('[data-device="audioinput"]').value;
         const video = { deviceId: camId ? { exact: camId } : undefined, width: { ideal: 1280 }, height: { ideal: 720 } };
-        const audio = { deviceId: micId ? { exact: micId } : undefined, echoCancellation: true, noiseSuppression: true };
+        // Même réglage que dans la salle (« Réduire le bruit », gardé dans ce navigateur).
+        const noise = localStorage.getItem('zm-noise') !== '0';
+        const audio = { deviceId: micId ? { exact: micId } : undefined, echoCancellation: true, noiseSuppression: noise, autoGainControl: noise };
         let error = null;
         for (const constraints of [{ audio, video }, { audio, video: false }, { audio: false, video }]) {
             try {
@@ -300,6 +302,12 @@
     /* ---------- Branchements ---------- */
 
     $$('[data-device]').forEach((select) => select.addEventListener('change', startDevices));
+    const noiseSwitch = $('[data-noise]');
+    noiseSwitch.checked = localStorage.getItem('zm-noise') !== '0';
+    noiseSwitch.addEventListener('change', () => {
+        localStorage.setItem('zm-noise', noiseSwitch.checked ? '1' : '0');
+        startDevices();
+    });
     $('[data-play]').addEventListener('click', playTestSound);
     $('[data-heard-yes]').addEventListener('click', () => answerHeard(true));
     $('[data-heard-no]').addEventListener('click', () => answerHeard(false));
