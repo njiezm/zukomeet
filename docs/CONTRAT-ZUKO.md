@@ -1,4 +1,4 @@
-# Contrat ZUKO ↔ ZUKO Meet (v2)
+# Contrat ZUKO ↔ ZUKO Meet (v3)
 
 Source unique des échanges entre ZUKO (`njiezm-brand-center`) et ZUKO Meet (`zukomeet`). Les deux côtés
 l'implémentent à l'identique ; les tests de chaque côté simulent l'autre (`Http::fake`) avec exactement ces formes.
@@ -52,7 +52,7 @@ par `zuko-` envoient des évènements.
 | `participant.left` | Il quitte, ou sa présence expire | `{"seconds": 1820}` (temps passé dans la réunion) |
 | `room.ended` | Plus personne depuis 2 min (détecté au départ du dernier, ou par `schedule:run`) | `{"started_at": iso, "ended_at": iso, "duration_seconds": int, "participants": [{"name", "role", "zuko_user_id", "seconds"}], "guests_joined": int}` |
 | `notes.saved` | L'organisateur enregistre ses notes (aussi envoyé à la fin si modifiées) | `{"notes": "texte brut ≤ 20 000", "author": "Léa Martin"}` |
-| `transcript.saved` | Fin d'une réunion où les sous-titres étaient activés avec l'accord de tous | `{"language": "fr", "segments": [{"at": iso, "speaker": "Léa Martin", "role": "host", "text": "…"}]}` (≤ 200 000 caractères) |
+| `transcript.saved` | Fin d'une réunion où les sous-titres ont été activés et où au moins une personne a accepté d'être transcrite | Voir section 7 (v3) |
 
 Réponse attendue de ZUKO : `200 {"ok": true}` (ou `{"ok": true, "duplicate": true}`). Toute autre réponse = nouvel essai.
 
@@ -82,6 +82,74 @@ n'est pas configuré ; `404` utilisateur inconnu.
 `GET /api/v1/mailboxes/{id}/summary?zuko_user_id=` → `200 {"unread": int, "recent": [{"from": "Nom <a@b>",
 "subject": "…", "at": iso, "url": "https://mail.zuko.fr/…"}]}` (≤ 5 messages non lus les plus récents de la boîte
 de réception ; jamais le corps du message). 404 si la boîte n'appartient pas à cet utilisateur.
+
+## 7. v3 : compte rendu (`transcript.saved`)
+
+L'organisateur (ou un co-organisateur) active « Sous-titres et compte rendu » dans « Réglages ». Chaque personne
+présente doit alors accepter ou refuser **pour elle-même** ; sans accord, sa voix n'est jamais transcrite. La
+reconnaissance vocale est faite par le navigateur de chacun (Web Speech API, en français ; Chrome et Edge l'envoient à
+un service de Google), seulement pour son propre micro et seulement quand il est ouvert. Meet ne fait aucun résumé :
+**c'est ZUKO qui fait le résumé** à partir de ce texte.
+
+```json
+"data": {
+  "language": "fr",
+  "source": "browser",
+  "segments": [
+    {"at": "2027-01-12T19:03:41+00:00", "speaker": "Léa Martin", "role": "host", "zuko_user_id": 7, "text": "Bonjour, merci d'être là."},
+    {"at": "2027-01-12T19:03:47+00:00", "speaker": "Client Visio", "role": "guest", "zuko_user_id": null, "text": "Très bien, je vous écoute."}
+  ],
+  "truncated": false,
+  "consented": [{"name": "Léa Martin", "role": "host", "zuko_user_id": 7}, {"name": "Client Visio", "role": "guest", "zuko_user_id": null}],
+  "declined": 0
+}
+```
+
+- Compatible v2 : `language` et `segments[].at|speaker|role|text` gardent leur forme ; les autres champs sont ajoutés.
+- `segments` : phrases finales dans l'ordre où le serveur les a reçues ; `at` en UTC ; une phrase ≤ 500 caractères ;
+  total (textes + noms) ≤ 200 000 caractères, au-delà la suite est coupée et `truncated` vaut `true`.
+- `consented` : personnes qui ont accepté (une fois par personne, comme dans `room.ended`) ; `declined` : nombre de
+  refus. Une personne qui n'a pas répondu ne compte ni dans l'un ni dans l'autre.
+- `participant` vaut `null` pour cet évènement.
+- Envoi : à la fin de la réunion (mêmes déclencheurs que `room.ended`, juste après lui). Couper les sous-titres
+  pendant la réunion remet les accords à zéro ; les phrases déjà reçues restent dans le compte rendu.
+- Conservation côté Meet : les phrases sont gardées en base le temps de la réunion, puis effacées dès l'envoi. La
+  copie dans la file d'envoi est vidée (`segments: []`, `consented: []`, `redacted: true`) dès que ZUKO a répondu
+  `200`, et au plus tard après 7 jours (`zukomeet:transcriptions`, chaque heure) même si ZUKO n'a jamais répondu.
+- Salles qui ne sont pas liées à ZUKO : les sous-titres s'affichent, mais rien n'est gardé ni envoyé.
+
+## 8. v3 : ZUKO → Meet : lien proposé pendant la réunion (`POST /api/v1/rooms/{external_ref}/actions`, jeton Bearer)
+
+Pour afficher « Signer le devis » chez le client **pendant** l'appel, sans attendre l'organisateur.
+
+```json
+{"label": "Signer le devis D00012", "url": "https://zuko.fr/devis/12/signer", "icon": "file-signature", "push": true}
+```
+
+Même forme qu'une action v2 (`label` ≤ 40 caractères, `icon` facultatif `[a-z0-9-]`, `push` facultatif, **vrai par
+défaut**). `url` : https seulement, sur l'hôte exact de `ZUKO_URL` (même port, sans identifiants dans l'adresse ;
+majuscules ignorées) ; tout autre domaine, sous-domaine compris, est refusé.
+
+| Réponse | Quand |
+|---|---|
+| `200 {"ok": true, "action": {label, url, icon, push}, "pushed": bool, "present": int, "guests": int}` | Lien enregistré. `pushed: true` = envoyé aux invités présents ; `present` = personnes dans la réunion (organisateurs compris), `guests` = invités parmi elles |
+| `404 {"message": "…", "error": "room_not_found"}` | Aucune salle avec cet `external_ref` |
+| `409 {"message": "…", "error": "no_guest", "present": int, "guests": 0}` | `push: true` mais aucun invité dans la réunion (salle vide, pas commencée, ou seulement l'équipe). **Rien n'est changé** ; ZUKO peut réessayer plus tard |
+| `422 {"message": "…", "errors": {…}}` | Libellé vide ou trop long, `url` en http, hors du domaine de ZUKO, icône invalide |
+| `401` / `429` | Jeton absent ou faux / plus de 20 appels par minute pour la même salle |
+
+Effets :
+
+- Le lien rejoint les `actions` de la salle (même `url` : remplacé et placé en dernier ; au plus 6, les plus anciens
+  partent). Il apparaît tout de suite dans le menu « Dans ZUKO » de l'organisateur et sur son écran de fin
+  (« Et maintenant ? »). Un `POST /api/v1/rooms` ultérieur avec `actions` remplace toute la liste, comme en v2.
+- `push: true` : chaque invité **présent dans la réunion** (pas en salle d'attente, pas ceux qui arrivent après) le
+  voit au prochain échange de son navigateur (1 à 3 secondes ; mesuré 0,8 s en local) : fenêtre « L'organisateur vous
+  propose : Signer le devis D00012 » avec « Ouvrir » (nouvel onglet) et « Plus tard », puis un bandeau qui reste en haut
+  de la réunion. L'organisateur et les co-organisateurs présents voient un bandeau « Envoyé par ZUKO à l'invité : … ».
+  L'organisateur peut le remontrer avec « Montrer aux invités ».
+- `push: false` : seulement ajouté au menu des organisateurs (message « Nouveau lien de ZUKO dans le menu ») ; jamais
+  envoyé aux navigateurs des invités. Accepté même salle vide (`200`, `pushed: false`).
 
 ## Précisions côté Meet
 
@@ -116,8 +184,9 @@ Choix faits par ZUKO Meet là où le contrat laisse une marge. Ils ne changent a
 9. **Nouveaux essais** : 1, 2, 5, 10, 20, 30, 60, 120 et 240 minutes après chaque échec ; après 10 essais, l'évènement
    est abandonné (journalisé) et ne compte plus dans `outbox_pending`. Même `id` et même `X-ZukoMeet-Event-Id` à chaque
    essai.
-10. **`actions` avec `push: true`** : l'organisateur choisit « Montrer aux invités » ; le lien s'affiche chez les
-    personnes présentes à ce moment (pas chez celles qui arrivent après). Les autres liens ne sont jamais envoyés aux
-    navigateurs des invités. `icon` : nom d'icône Font Awesome (« solid ») sans préfixe, ex. `file-invoice`.
-11. **`transcript.saved`** : prêt dans le code d'envoi (`ZukoEvents::transcriptSaved`), jamais déclenché tant que
-    l'interface des sous-titres n'existe pas.
+10. **`actions` avec `push: true`** : l'organisateur choisit « Montrer aux invités » (ou ZUKO l'envoie lui-même,
+    section 8) ; le lien s'affiche chez les personnes présentes à ce moment (pas chez celles qui arrivent après). Les
+    autres liens ne sont jamais envoyés aux navigateurs des invités. `icon` : nom d'icône Font Awesome (« solid ») sans
+    préfixe, ex. `file-invoice`.
+11. **`transcript.saved`** : envoyé une fois, juste après `room.ended`, seulement si au moins une phrase a été
+    transcrite ; format et règles en section 7.

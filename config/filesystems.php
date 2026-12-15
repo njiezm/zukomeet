@@ -38,6 +38,17 @@ return [
             'report' => false,
         ],
 
+        // Fichiers envoyés pendant une réunion : privés (jamais dans public), servis seulement par
+        // GET /api/salle/{code}/fichiers/{id} aux participants entrés, effacés à la fin (24 h au plus).
+        'meet-files' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/meet-files'),
+            'serve' => false,
+            'throw' => true,
+            'report' => false,
+            'visibility' => 'private',
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

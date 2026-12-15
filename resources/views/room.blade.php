@@ -17,6 +17,7 @@
                 <div class="zm-preview-tools">
                     <button type="button" class="zm-round" data-toggle="audio" aria-pressed="true" title="Couper le micro"><i class="fa-solid fa-microphone"></i></button>
                     <button type="button" class="zm-round" data-toggle="video" aria-pressed="true" title="Couper la caméra"><i class="fa-solid fa-video"></i></button>
+                    <button type="button" class="zm-round" data-blur aria-pressed="false" title="Flouter l'arrière-plan"><i class="fa-solid fa-user-large" aria-hidden="true"></i><span class="visually-hidden">Flouter l'arrière-plan</span></button>
                 </div>
                 <div class="zm-level" data-level aria-hidden="true"><span></span></div>
             </div>
@@ -34,10 +35,15 @@
                 <label for="zm-name" class="form-label">Votre nom</label>
                 <input id="zm-name" class="form-control form-control-lg mb-3" data-name maxlength="80" autocomplete="name" value="{{ $user['name'] ?? '' }}" required>
 
-                <div class="form-check form-switch mb-4">
+                <div class="form-check form-switch mb-2">
                     <input class="form-check-input" type="checkbox" role="switch" id="zm-audio-only" data-audio-only>
                     <label class="form-check-label" for="zm-audio-only">Appel audio seulement <span class="text-white-50">(sans caméra, moins de données)</span></label>
                 </div>
+                <div class="form-check form-switch mb-4">
+                    <input class="form-check-input" type="checkbox" role="switch" id="zm-noise" data-noise checked>
+                    <label class="form-check-label" for="zm-noise">Réduire le bruit <span class="text-white-50">(clavier, ventilation, rue)</span></label>
+                </div>
+                <p class="small text-white-50 mt-n3 mb-4" data-blur-missing hidden></p>
 
                 <div class="zm-devices mb-4">
                     <label class="form-label small text-white-50 mb-1" for="zm-mic">Micro</label>
@@ -68,8 +74,16 @@
 
     {{-- 3. La réunion. --}}
     <section class="zm-call" data-view="call" hidden>
+        {{-- Lien proposé (invités, après « Plus tard ») ou lien envoyé aux invités (organisateur). --}}
+        <div class="zm-banner" data-banner role="status" hidden>
+            <i class="fa-solid fa-arrow-up-right-from-square" data-banner-icon aria-hidden="true"></i>
+            <span class="zm-banner-text"><span data-banner-intro></span> <strong data-banner-label></strong></span>
+            <a class="btn btn-sm btn-zm" data-banner-open target="_blank" rel="noopener" hidden>Ouvrir</a>
+            <button type="button" class="zm-banner-close" data-banner-close aria-label="Fermer ce bandeau"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
         <div class="zm-stage">
             <div class="zm-grid" data-grid></div>
+            <div class="zm-captions" data-captions role="log" aria-live="polite" aria-label="Sous-titres" hidden></div>
             <aside class="zm-panel" data-panel hidden>
                 <header class="zm-panel-head">
                     <h2 class="h6 mb-0" data-panel-title>Messages</h2>
@@ -94,6 +108,67 @@
                         <p class="small text-white-50 mt-2 mb-0" data-notes-status aria-live="polite"></p>
                     </div>
                 @endif
+                <div class="zm-panel-body zm-poll" data-panel-body="poll">
+                    <div data-poll-view></div>
+                    <p class="small text-white-50" data-poll-empty>{{ $isHost ? 'Posez une question rapide aux participants : chacun répond une fois, les résultats s\'affichent en direct.' : 'Aucun sondage pour l\'instant.' }}</p>
+                    @if ($isHost)
+                        <form class="zm-poll-form" data-poll-form novalidate>
+                            <label for="zm-poll-question" class="form-label fw-bold">Nouveau sondage</label>
+                            <input id="zm-poll-question" class="form-control mb-3" data-poll-question maxlength="200" placeholder="Votre question" required>
+                            <fieldset>
+                                <legend class="small text-white-50 mb-2">Réponses (2 à 5)</legend>
+                                <div data-poll-options></div>
+                                <button type="button" class="btn btn-sm btn-link px-0" data-poll-add><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Ajouter une réponse</button>
+                            </fieldset>
+                            <div class="alert alert-danger small mt-2 mb-0" data-poll-error role="alert" hidden></div>
+                            <button class="btn btn-zm w-100 mt-3">Lancer le sondage</button>
+                        </form>
+                    @endif
+                </div>
+                <div class="zm-panel-body zm-files" data-panel-body="files">
+                    <p class="small text-white-50">Visibles par les participants de cette réunion seulement, effacés à la fin (24 heures au plus). {{ config('zukomeet.files.max_mb') }} Mo au plus par fichier ; programmes et scripts refusés.</p>
+                    <input type="file" class="visually-hidden" id="zm-file-input" data-file-input tabindex="-1" aria-hidden="true">
+                    <button type="button" class="btn btn-zm w-100" data-file-pick><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Envoyer un fichier</button>
+                    <div class="progress mt-2" data-file-progress role="progressbar" aria-label="Envoi du fichier" aria-valuemin="0" aria-valuemax="100" hidden><div class="progress-bar" style="width: 0%"></div></div>
+                    <p class="small mt-2 mb-2" data-file-status aria-live="polite"></p>
+                    <ul class="zm-files-list" data-files></ul>
+                    <p class="small text-white-50" data-files-empty>Aucun fichier pour l'instant.</p>
+                </div>
+                <div class="zm-panel-body zm-settings" data-panel-body="settings">
+                    <h3 class="zm-settings-title">Micro</h3>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="zm-noise-call" data-noise checked>
+                        <label class="form-check-label" for="zm-noise-call">Réduire le bruit</label>
+                    </div>
+                    <p class="small text-white-50">Atténue le clavier, la ventilation, la rue. L'annulation d'écho reste toujours active.</p>
+                    <h3 class="zm-settings-title">Caméra</h3>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="zm-blur-call" data-blur-switch>
+                        <label class="form-check-label" for="zm-blur-call">Flouter l'arrière-plan</label>
+                    </div>
+                    <p class="small text-white-50" data-blur-note aria-live="polite"></p>
+                    <h3 class="zm-settings-title">Sous-titres</h3>
+                    @if ($isHost)
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" id="zm-captions-room" data-captions-switch>
+                            <label class="form-check-label" for="zm-captions-room">Sous-titres et compte rendu</label>
+                        </div>
+                        <p class="small text-white-50">
+                            Chaque participant donne d'abord son accord ; sa voix est transcrite par son propre navigateur.
+                            @if ($room->sendsEvents())
+                                Le texte des personnes qui acceptent arrive dans ZUKO à la fin, pour le compte rendu.
+                            @else
+                                Sous-titres en direct seulement : cette salle n'est pas liée à ZUKO, rien n'est gardé.
+                            @endif
+                        </p>
+                    @endif
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="zm-captions-show" data-captions-show>
+                        <label class="form-check-label" for="zm-captions-show">Afficher les sous-titres</label>
+                    </div>
+                    <p class="small text-white-50 mb-2" data-captions-status aria-live="polite">Les sous-titres ne sont pas activés par l'organisateur.</p>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-consent-change hidden></button>
+                </div>
                 <div class="zm-panel-body zm-chat" data-panel-body="chat">
                     <ol class="zm-messages" data-messages aria-live="polite"></ol>
                     <form class="zm-chat-form" data-chat-form>
@@ -113,7 +188,19 @@
                 <button type="button" class="zm-round" data-toggle="audio" aria-pressed="true" title="Couper le micro (Ctrl+D)"><i class="fa-solid fa-microphone"></i></button>
                 <button type="button" class="zm-round" data-toggle="video" aria-pressed="true" title="Couper la caméra (Ctrl+E)"><i class="fa-solid fa-video"></i></button>
                 <button type="button" class="zm-round" data-toggle="screen" aria-pressed="false" title="Présenter mon écran"><i class="fa-solid fa-display"></i></button>
-                <button type="button" class="zm-round" data-toggle="hand" aria-pressed="false" title="Lever la main"><i class="fa-solid fa-hand"></i></button>
+                <div class="dropup">
+                    <button type="button" class="zm-round" data-react-button data-bs-toggle="dropdown" aria-expanded="false" title="Réagir ou lever la main"><i class="fa-solid fa-face-smile" aria-hidden="true"></i><span class="visually-hidden">Réagir ou lever la main</span></button>
+                    <div class="dropdown-menu dropdown-menu-dark zm-reactions">
+                        <div class="zm-reaction-row" role="group" aria-label="Réactions, visibles par tous quelques secondes">
+                            <button type="button" class="zm-emoji" data-react="thumbs" title="J'aime" aria-label="J'aime">👍</button>
+                            <button type="button" class="zm-emoji" data-react="clap" title="Applaudir" aria-label="Applaudir">👏</button>
+                            <button type="button" class="zm-emoji" data-react="heart" title="J'adore" aria-label="J'adore">❤️</button>
+                            <button type="button" class="zm-emoji" data-react="laugh" title="Rire" aria-label="Rire">😂</button>
+                            <button type="button" class="zm-emoji" data-react="party" title="Bravo" aria-label="Bravo">🎉</button>
+                        </div>
+                        <button type="button" class="dropdown-item" data-toggle="hand" aria-pressed="false"><span class="me-2" aria-hidden="true">✋</span><span data-hand-label>Lever la main</span></button>
+                    </div>
+                </div>
                 <div class="dropup">
                     <button type="button" class="zm-round" data-bs-toggle="dropdown" aria-expanded="false" title="Plus d'options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
                     <ul class="dropdown-menu dropdown-menu-dark">
@@ -121,16 +208,23 @@
                         <li><button class="dropdown-item" type="button" data-share-link hidden><i class="fa-solid fa-share-nodes me-2"></i>Partager le lien</button></li>
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
+                        <li><button class="dropdown-item" type="button" data-blur aria-pressed="false"><i class="fa-solid fa-user-large me-2" aria-hidden="true"></i><span data-blur-label>Flouter l'arrière-plan</span></button></li>
+                        @if (config('zukomeet.files.enabled'))
+                            <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="files"><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Fichiers</button></li>
+                        @endif
+                        <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="poll"><i class="fa-solid fa-square-poll-vertical me-2" aria-hidden="true"></i>Sondage</button></li>
+                        <li><button class="dropdown-item" type="button" data-open-settings><i class="fa-solid fa-sliders me-2" aria-hidden="true"></i>Réglages (micro, caméra, sous-titres)</button></li>
                         @if ($isHost)
                             <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
                         @endif
-                        @if ($actions !== [])
-                            <li><hr class="dropdown-divider"></li>
-                            <li><h6 class="dropdown-header">Dans ZUKO</h6></li>
+                        @if ($isHost)
+                            {{-- Liens de ZUKO : aussi ajoutés pendant la réunion (zukomeet.js, renderActions). --}}
+                            <li data-zuko-head @if ($actions === []) hidden @endif><hr class="dropdown-divider"></li>
+                            <li data-zuko-head @if ($actions === []) hidden @endif><h6 class="dropdown-header">Dans ZUKO</h6></li>
                             @foreach ($actions as $i => $action)
-                                <li><a class="dropdown-item" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2"></i>{{ $action['label'] }}</a></li>
+                                <li data-zuko-item><a class="dropdown-item" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a></li>
                                 @if ($action['push'])
-                                    <li><button class="dropdown-item ps-5 small" type="button" data-push-action="{{ $i }}"><i class="fa-solid fa-share-from-square me-2"></i>Montrer aux invités</button></li>
+                                    <li data-zuko-item><button class="dropdown-item ps-5 small" type="button" data-push-action="{{ $i }}"><i class="fa-solid fa-share-from-square me-2" aria-hidden="true"></i>Montrer aux invités</button></li>
                                 @endif
                             @endforeach
                         @endif
@@ -140,9 +234,14 @@
             </div>
             <div class="zm-toolbar-side">
                 <button type="button" class="zm-flat" data-open-panel="people" title="Participants"><i class="fa-solid fa-user-group"></i><span class="zm-badge" data-people-count>1</span><span class="zm-badge zm-badge-alert" data-waiting-count hidden></span></button>
+                @if (config('zukomeet.files.enabled'))
+                    <button type="button" class="zm-flat zm-side-extra" data-open-panel="files" title="Fichiers"><i class="fa-solid fa-paperclip" aria-hidden="true"></i><span class="visually-hidden">Fichiers</span><span class="zm-badge zm-badge-alert" data-files-badge hidden></span></button>
+                @endif
+                <button type="button" class="zm-flat zm-side-extra" data-open-panel="poll" title="Sondage"><i class="fa-solid fa-square-poll-vertical" aria-hidden="true"></i><span class="visually-hidden">Sondage</span><span class="zm-badge zm-badge-alert" data-poll-badge hidden>1</span></button>
                 @if ($isHost)
                     <button type="button" class="zm-flat" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
                 @endif
+                <button type="button" class="zm-flat" data-captions-toggle aria-pressed="false" title="Afficher les sous-titres" hidden><i class="fa-solid fa-closed-captioning" aria-hidden="true"></i><span class="visually-hidden">Afficher les sous-titres</span></button>
                 <button type="button" class="zm-flat" data-open-panel="chat" title="Messages"><i class="fa-solid fa-message"></i><span class="zm-badge zm-badge-alert" data-unread hidden></span></button>
             </div>
         </footer>
@@ -159,16 +258,14 @@
                 <h2 class="zm-summary-title">Participants</h2>
                 <ul class="zm-summary-people" data-summary-people></ul>
             </div>
-            @if ($actions !== [])
-                <div class="zm-summary zm-summary-next">
-                    <h2 class="zm-summary-title">Et maintenant ?</h2>
-                    <div class="d-flex flex-wrap gap-2 justify-content-center">
-                        @foreach ($actions as $action)
-                            <a class="btn {{ $loop->first ? 'btn-zm' : 'btn-outline-light' }}" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a>
-                        @endforeach
-                    </div>
+            <div class="zm-summary zm-summary-next" data-next @if ($actions === []) hidden @endif>
+                <h2 class="zm-summary-title">Et maintenant ?</h2>
+                <div class="d-flex flex-wrap gap-2 justify-content-center" data-next-list>
+                    @foreach ($actions as $action)
+                        <a class="btn {{ $loop->first ? 'btn-zm' : 'btn-outline-light' }}" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a>
+                    @endforeach
                 </div>
-            @endif
+            </div>
         @endif
         <div class="d-flex gap-2 justify-content-center mt-4">
             <button type="button" class="btn btn-zm" data-rejoin>Revenir dans la réunion</button>
@@ -180,7 +277,7 @@
     <div class="zm-push" data-push role="dialog" aria-modal="true" aria-labelledby="zm-push-label" hidden>
         <div class="zm-push-card">
             <p class="small text-secondary mb-1" data-push-by></p>
-            <h2 class="h4 mb-4" id="zm-push-label"><i class="fa-solid me-2" data-push-icon></i><span data-push-label></span></h2>
+            <h2 class="h4 mb-4" id="zm-push-label"><i class="fa-solid me-2" data-push-icon aria-hidden="true"></i><span data-push-label></span></h2>
             <div class="d-flex gap-2 justify-content-center">
                 <a class="btn btn-zm btn-lg" data-push-open target="_blank" rel="noopener">Ouvrir</a>
                 <button type="button" class="btn btn-outline-secondary btn-lg" data-push-close>Plus tard</button>
@@ -189,14 +286,34 @@
         </div>
     </div>
 
+    {{-- Accord pour la transcription de sa voix (sous-titres et compte rendu activés par l'organisateur). --}}
+    <div class="zm-push" data-consent role="dialog" aria-modal="true" aria-labelledby="zm-consent-title" aria-describedby="zm-consent-text" hidden>
+        <div class="zm-push-card">
+            <h2 class="h4 mb-3" id="zm-consent-title"><i class="fa-solid fa-closed-captioning me-2" aria-hidden="true"></i>Sous-titres et compte rendu</h2>
+            <p id="zm-consent-text" class="mb-2">
+                @if ($room->sendsEvents())
+                    Votre voix sera transcrite par votre navigateur (Chrome/Edge utilisent un service de reconnaissance de Google). Le texte sera envoyé à l'organisateur pour un compte rendu.
+                @else
+                    Votre voix sera transcrite par votre navigateur (Chrome/Edge utilisent un service de reconnaissance de Google). Le texte sera affiché en sous-titres aux participants.
+                @endif
+            </p>
+            <p class="small text-secondary mb-4">Sans votre accord, votre voix n'est jamais transcrite. Vous pourrez changer d'avis dans « Réglages ».</p>
+            <div class="d-flex gap-2 justify-content-center">
+                <button type="button" class="btn btn-zm btn-lg" data-consent-yes>Accepter</button>
+                <button type="button" class="btn btn-outline-secondary btn-lg" data-consent-no>Refuser</button>
+            </div>
+        </div>
+    </div>
+
     <div class="zm-toast" data-toast role="status" aria-live="polite" hidden></div>
+    <div class="visually-hidden" data-sr-live aria-live="polite"></div>
 </div>
 
 <template data-tile-template>
     <figure class="zm-tile">
         <video autoplay playsinline></video>
         <div class="zm-tile-avatar"><span></span></div>
-        <figcaption class="zm-tile-name"><i class="fa-solid fa-microphone-slash zm-muted" hidden></i><i class="fa-solid fa-hand zm-hand" hidden></i><span></span></figcaption>
+        <figcaption class="zm-tile-name"><i class="fa-solid fa-microphone-slash zm-muted" hidden></i><i class="fa-solid fa-hand zm-hand" hidden></i><i class="fa-solid fa-closed-captioning zm-cc" title="Voix transcrite (accord donné)" hidden></i><span></span></figcaption>
         <span class="zm-tile-net" hidden title="Connexion en cours"><i class="fa-solid fa-signal"></i></span>
         <button type="button" class="zm-tile-pin" title="Mettre en grand"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
     </figure>
@@ -206,5 +323,6 @@
 @endsection
 
 @push('scripts')
+<script src="{{ asset('js/zukomeet-effects.js') }}?v={{ @filemtime(public_path('js/zukomeet-effects.js')) }}" data-base="{{ asset('vendor/mediapipe') }}/"></script>
 <script src="{{ asset('js/zukomeet.js') }}?v={{ @filemtime(public_path('js/zukomeet.js')) }}"></script>
 @endpush

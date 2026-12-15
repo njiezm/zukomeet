@@ -35,6 +35,18 @@ return [
         'metered_cache_hours' => (int) env('ZUKOMEET_TURN_METERED_CACHE_HOURS', 4),
     ],
 
+    // Fichiers envoyés pendant la réunion (disque « meet-files », storage/app/private/meet-files) : réservés
+    // aux participants entrés, effacés à la fin de la réunion et au plus tard après keep_hours (zukomeet:fichiers).
+    // Hébergement mutualisé : volume total plafonné, et refus si le disque a moins de min_free_mb libres.
+    'files' => [
+        'enabled' => (bool) env('ZUKOMEET_FILES_ENABLED', true),
+        'max_mb' => (int) env('ZUKOMEET_FILES_MAX_MB', 20),
+        'room_max_mb' => (int) env('ZUKOMEET_FILES_ROOM_MAX_MB', 100),
+        'total_max_mb' => (int) env('ZUKOMEET_FILES_TOTAL_MAX_MB', 1024),
+        'keep_hours' => (int) env('ZUKOMEET_FILES_KEEP_HOURS', 24),
+        'min_free_mb' => (int) env('ZUKOMEET_FILES_MIN_FREE_MB', 500),
+    ],
+
     // Version affichée par la santé (/api/v1/health) ; vide : commit git court.
     'version' => env('ZUKOMEET_VERSION'),
 

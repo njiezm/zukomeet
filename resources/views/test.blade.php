@@ -38,6 +38,10 @@
                 <div class="zm-meter" data-meter role="meter" aria-label="Volume du micro" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
                 <label for="zm-test-mic" class="form-label small text-secondary mt-3 mb-1">Micro utilisé</label>
                 <select id="zm-test-mic" class="form-select" data-device="audioinput"></select>
+                <div class="form-check form-switch mt-3">
+                    <input class="form-check-input" type="checkbox" role="switch" id="zm-test-noise" data-noise checked>
+                    <label class="form-check-label" for="zm-test-noise">Réduire le bruit <span class="text-secondary">(même réglage que dans vos réunions)</span></label>
+                </div>
                 <p class="zm-check-text" data-text>Recherche du micro…</p>
             </section>
 

@@ -44,6 +44,13 @@
         autoPinned: false,
         layout: 'grid',
         wakeLock: null,
+        // Réglages gardés dans ce navigateur : réduction du bruit (par défaut) et flou d'arrière-plan.
+        effects: { noise: localStorage.getItem('zm-noise') !== '0', blur: localStorage.getItem('zm-blur') === '1' },
+        blurPipe: null,       // flou en cours : { kind, track, source, stop() }
+        poll: null,           // sondage en cours ou dernier sondage : { id, question, options, closed, my_vote… }
+        files: new Map(),     // fichiers partagés : id -> { id, name, size, by, at, mine }
+        filesLoaded: false,
+        lastReaction: 0,
     };
 
     /* ---------- Vues et petits outils ---------- */
@@ -98,10 +105,27 @@
 
     function audioTrack() { return state.local?.getAudioTracks()[0] || null; }
     function cameraTrack() { return state.local?.getVideoTracks()[0] || null; }
-    function outgoingVideo() { return state.screen?.getVideoTracks()[0] || (state.media.video ? cameraTrack() : null); }
+    /* Image de la caméra telle qu'envoyée : floutée si le flou est actif. */
+    function cameraOut() {
+        const cam = cameraTrack();
+        return cam && state.blurPipe?.source === cam ? state.blurPipe.track : cam;
+    }
+    function outgoingVideo() { return state.screen?.getVideoTracks()[0] || (state.media.video ? cameraOut() : null); }
 
+    let viewStream = null;
+    /** Flux montré dans l'aperçu et la tuile « vous » (image floutée comprise). */
+    function localView() {
+        const track = cameraOut();
+        if (!track) return null;
+        if (viewStream?.getVideoTracks()[0] !== track) viewStream = new MediaStream([track]);
+        return viewStream;
+    }
+
+    /* L'annulation d'écho reste toujours active (sans elle, les autres s'entendent en écho) ;
+       « Réduire le bruit » règle la suppression du bruit et le réglage automatique du volume. */
     function audioConstraints() {
-        return { deviceId: state.devices.audioinput ? { exact: state.devices.audioinput } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+        const noise = state.effects.noise;
+        return { deviceId: state.devices.audioinput ? { exact: state.devices.audioinput } : undefined, echoCancellation: true, noiseSuppression: noise, autoGainControl: noise };
     }
     function videoConstraints() {
         return {
@@ -163,6 +187,7 @@
         await fillDevices();
         watchLevel();
         refreshLocalUi();
+        applyBlur();
     }
 
     function stopTracks(stream) { stream?.getTracks().forEach((t) => t.stop()); }
@@ -227,7 +252,7 @@
     function refreshLocalUi() {
         const preview = $('[data-preview]');
         const cam = cameraTrack();
-        const source = cam ? state.local : null;
+        const source = cam ? localView() : null;
         if (preview.srcObject !== source) preview.srcObject = source;
         $('[data-preview-off]').hidden = !!cam && state.media.video;
         $$('[data-toggle]').forEach((btn) => {
@@ -250,8 +275,21 @@
                 btn.title = on ? 'Arrêter de présenter' : 'Présenter mon écran';
                 btn.hidden = !navigator.mediaDevices?.getDisplayMedia;
             }
-            if (what === 'hand') btn.title = on ? 'Baisser la main' : 'Lever la main';
+            if (what === 'hand') {
+                btn.title = on ? 'Baisser la main' : 'Lever la main';
+                const label = btn.querySelector('[data-hand-label]');
+                if (label) label.textContent = on ? 'Baisser la main' : 'Lever la main';
+            }
         });
+        // Main levée : le bouton des réactions le montre, pour penser à la baisser.
+        $$('[data-react-button]').forEach((btn) => {
+            btn.classList.toggle('is-active', state.media.hand);
+            btn.querySelector('i').className = state.media.hand ? 'fa-solid fa-hand' : 'fa-solid fa-face-smile';
+            const text = state.media.hand ? 'Réagir ou baisser la main (main levée)' : 'Réagir ou lever la main';
+            btn.title = text;
+            btn.querySelector('.visually-hidden').textContent = text;
+        });
+        refreshEffectsUi();
         updateLocalTile();
     }
 
@@ -269,6 +307,8 @@
             state.media.hand = !state.media.hand;
         }
         refreshLocalUi();
+        updateRecognition();
+        refreshCaptionsUi();
         kick();
     }
 
@@ -278,6 +318,7 @@
             state.media.video = false;
             const cam = cameraTrack();
             if (cam) { cam.stop(); state.local.removeTrack(cam); }
+            stopBlur();
             sendVideoToAll();
             return;
         }
@@ -289,6 +330,7 @@
             state.media.video = true;
             state.audioOnly = false;
             sendVideoToAll();
+            applyBlur();
         } catch (e) {
             toast(mediaErrorText(e));
         }
@@ -328,6 +370,129 @@
         const bitrate = screen ? (n <= 2 ? 2500000 : 1200000) : [0, 1500000, 900000, 650000, 450000][Math.min(n, 4)];
         const scale = screen ? 1 : (n <= 2 ? 1 : n === 3 ? 1.5 : 2);
         for (const peer of state.peers.values()) peer.setQuality(bitrate, scale);
+    }
+
+    /* ---------- Flou d'arrière-plan et réduction du bruit ---------- */
+
+    const effects = window.ZukoEffects || { support: () => ({ available: false, reason: 'Le flou d\'arrière-plan n\'a pas pu être chargé.' }), blur: () => Promise.reject(new Error('absent')) };
+    let blurRun = 0;
+    let blurLoading = false;
+
+    function stopBlur() {
+        blurRun++;
+        state.blurPipe?.stop();
+        state.blurPipe = null;
+    }
+
+    /** Met le flou en accord avec le réglage et la caméra actuelle (démarrage, changement de caméra, arrêt). */
+    async function applyBlur() {
+        const cam = cameraTrack();
+        const want = state.effects.blur && !!cam && state.media.video && effects.support(cam).available;
+        if (state.blurPipe && (!want || state.blurPipe.source !== cam)) {
+            stopBlur();
+            sendVideoToAll();
+        }
+        if (!want || state.blurPipe) { refreshLocalUi(); return; }
+        const run = ++blurRun;
+        blurLoading = true;
+        refreshEffectsUi();
+        try {
+            const pipe = await effects.blur(cam, { onTrouble: blurTrouble });
+            if (run !== blurRun || cameraTrack() !== cam) { pipe.stop(); return; }
+            state.blurPipe = pipe;
+        } catch (e) {
+            if (run !== blurRun) return;
+            console.warn('ZUKO Meet : flou impossible', e);
+            setBlurPref(false);
+            toast('Le flou d\'arrière-plan n\'a pas pu démarrer sur cet appareil.');
+        } finally {
+            if (run === blurRun) blurLoading = false;
+        }
+        sendVideoToAll();
+        refreshLocalUi();
+    }
+
+    function blurTrouble(why) {
+        setBlurPref(false);
+        stopBlur();
+        sendVideoToAll();
+        refreshLocalUi();
+        toast(why === 'slow' ? 'Votre appareil a du mal à flouter l\'arrière-plan : le flou est coupé pour garder une image fluide.' : 'Le flou d\'arrière-plan s\'est arrêté.');
+    }
+
+    function setBlurPref(on) {
+        state.effects.blur = on;
+        localStorage.setItem('zm-blur', on ? '1' : '0');
+    }
+
+    function toggleBlur() {
+        const cam = cameraTrack();
+        if (!effects.support(cam).available) return;
+        setBlurPref(!state.effects.blur);
+        if (state.effects.blur && (!cam || !state.media.video)) toast('Le flou s\'appliquera quand votre caméra sera allumée.');
+        else if (state.effects.blur && !effects.support(cam).native) toast('Flou en préparation… L\'image reste sur votre appareil.');
+        applyBlur();
+    }
+
+    function refreshEffectsUi() {
+        const support = effects.support(cameraTrack());
+        const on = state.effects.blur && support.available;
+        $$('[data-blur]').forEach((btn) => {
+            btn.disabled = !support.available || blurLoading;
+            btn.setAttribute('aria-pressed', String(on));
+            btn.classList.toggle('is-active', on);
+            const label = !support.available ? support.reason : on ? 'Ne plus flouter l\'arrière-plan' : 'Flouter l\'arrière-plan';
+            btn.title = label;
+            const text = btn.querySelector('[data-blur-label]');
+            if (text) text.textContent = on ? 'Ne plus flouter l\'arrière-plan' : 'Flouter l\'arrière-plan';
+            const hidden = btn.querySelector('.visually-hidden');
+            if (hidden) hidden.textContent = label;
+        });
+        $$('[data-blur-switch]').forEach((input) => {
+            input.checked = on;
+            input.disabled = !support.available || blurLoading;
+        });
+        $$('[data-blur-note]').forEach((el) => {
+            el.textContent = !support.available ? support.reason
+                : blurLoading ? 'Préparation du flou…'
+                    : support.native ? 'Flou fait par votre caméra.' : 'Calculé sur votre appareil : l\'image ne le quitte pas.';
+        });
+        $$('[data-noise]').forEach((input) => { input.checked = state.effects.noise; });
+        $$('[data-blur-missing]').forEach((el) => {
+            el.hidden = support.available;
+            el.textContent = support.reason;
+        });
+    }
+
+    /** Réduction du bruit : réglée sur le micro en cours, ou micro rouvert si le navigateur ne sait pas la changer. */
+    async function setNoise(on) {
+        state.effects.noise = on;
+        localStorage.setItem('zm-noise', on ? '1' : '0');
+        refreshEffectsUi();
+        const a = audioTrack();
+        if (!a) return;
+        const wanted = audioConstraints();
+        delete wanted.deviceId;
+        try {
+            await a.applyConstraints(wanted);
+            const s = a.getSettings();
+            if (s.noiseSuppression === undefined || s.noiseSuppression === on) {
+                toast(on ? 'Réduction du bruit activée.' : 'Réduction du bruit désactivée.');
+                return;
+            }
+        } catch (e) { /* on rouvre le micro */ }
+        try {
+            const fresh = (await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() })).getAudioTracks()[0];
+            fresh.enabled = state.media.audio;
+            state.local.removeTrack(a);
+            a.stop();
+            state.local.addTrack(fresh);
+            for (const peer of state.peers.values()) peer.audioSender?.replaceTrack(fresh).catch(() => {});
+            if (state.view === 'call') meter('local', state.local, localTile); else watchLevel();
+            toast(on ? 'Réduction du bruit activée.' : 'Réduction du bruit désactivée.');
+        } catch (e) {
+            toast('Réglage du micro impossible pour le moment.');
+        }
     }
 
     /* ---------- Connexion avec un autre participant ---------- */
@@ -496,7 +661,7 @@
         if (!localTile) return;
         const video = localTile.querySelector('video');
         const track = outgoingVideo();
-        const stream = state.screen || (track ? state.local : null);
+        const stream = state.screen || (track ? localView() : null);
         if (video.srcObject !== stream) video.srcObject = stream;
         localTile.classList.toggle('is-mirrored', !state.screen);
         localTile.classList.toggle('no-video', !track);
@@ -601,9 +766,20 @@
         }
         const list = $('[data-people]');
         const me = { id: state.me, name: $('[data-name]').value + ' (vous)', role: state.role, media: state.media };
-        list.replaceChildren(...[me, ...state.people.values()].map((p) => {
+        const raised = [...state.people.values()].filter((p) => p.media.hand);
+        const lowerAll = $('[data-lower-all]');
+        if (lowerAll) lowerAll.remove();
+        if (isOrganizer() && raised.length > 1) {
+            const b = button(`Baisser toutes les mains (${raised.length})`, 'btn-outline-light zm-lower-all', () => hostAction('lower', null));
+            b.dataset.lowerAll = '';
+            list.before(b);
+        }
+        // Mains levées en premier, dans l'ordre de la liste.
+        const people = [me, ...raised, ...[...state.people.values()].filter((p) => !p.media.hand)];
+        list.replaceChildren(...people.map((p) => {
             const li = personRow(p, 'li');
             if (isOrganizer() && p.id !== state.me) {
+                if (p.media.hand) li.append(iconButton('fa-hand', `Baisser la main de ${p.name}`, () => hostAction('lower', p.id)));
                 if (p.media.audio) li.append(iconButton('fa-microphone-slash', `Couper le micro de ${p.name}`, () => hostAction('mute', p.id)));
                 li.append(iconButton('fa-user-xmark', `Retirer ${p.name} de la réunion`, () => {
                     if (confirm(`Retirer ${p.name} de la réunion ?`)) hostAction('remove', p.id);
@@ -629,6 +805,12 @@
             name.append(s);
         }
         row.append(av, name);
+        if (p.media?.hand) {
+            const h = document.createElement('i');
+            h.className = 'fa-solid fa-hand zm-person-hand me-1';
+            h.title = 'Main levée';
+            row.append(h);
+        }
         if (p.media && !p.media.audio) {
             const i = document.createElement('i');
             i.className = 'fa-solid fa-microphone-slash text-white-50 me-1';
@@ -669,6 +851,11 @@
             renderPeople();
         }
         if (action === 'mute') toast('Le micro de ce participant a été coupé.');
+        if (action === 'lower') {
+            for (const p of state.people.values()) if (!participant || p.id === participant) p.media.hand = false;
+            renderPeople();
+            for (const id of state.people.keys()) updateTile(id);
+        }
         kick();
     }
 
@@ -678,27 +865,121 @@
     async function pushAction(index) {
         const res = await api(cfg.endpoints.action, { action: 'push', index }).catch(() => null);
         const data = res ? await res.json().catch(() => ({})) : {};
-        toast(res && res.ok ? `« ${data.pushed} » est affiché chez les invités.` : (data.message || 'Action impossible : vérifiez votre connexion.'));
+        if (res && res.ok) {
+            const action = (cfg.actions || [])[index] || {};
+            showBanner({ intro: 'Affiché chez les invités :', label: data.pushed, icon: action.icon, url: action.url });
+        } else {
+            toast(data.message || 'Action impossible : vérifiez votre connexion.');
+        }
+    }
+
+    const isHttps = (url) => /^https:\/\/[^\s]+$/.test(url || '');
+    const iconName = (icon) => (/^[a-z0-9-]{1,40}$/.test(icon || '') ? icon : 'arrow-up-right-from-square');
+
+    function faIcon(icon, extra = '') {
+        const i = document.createElement('i');
+        i.className = `fa-solid fa-${iconName(icon)}${extra}`;
+        i.setAttribute('aria-hidden', 'true');
+        return i;
     }
 
     let pushReturn = null;
+    let lastPush = null;
     function showPush(push) {
-        if (!push || !/^https:\/\//.test(push.url || '')) return;
+        if (!push || !isHttps(push.url) || typeof push.label !== 'string') return;
         const box = $('[data-push]');
+        lastPush = push;
         pushReturn = document.activeElement;
-        $('[data-push-by]').textContent = push.by ? `${push.by} vous propose :` : 'L\'organisateur vous propose :';
+        $('[data-push-by]').textContent = pushIntro(push);
         $('[data-push-label]').textContent = push.label;
-        $('[data-push-icon]').className = `fa-solid fa-${/^[a-z0-9-]+$/.test(push.icon || '') ? push.icon : 'arrow-up-right-from-square'} me-2`;
+        $('[data-push-icon]').className = `fa-solid fa-${iconName(push.icon)} me-2`;
         $('[data-push-open]').href = push.url;
         box.hidden = false;
         ping();
         $('[data-push-open]').focus();
     }
 
+    const pushIntro = (push) => (push.by ? `${push.by} vous propose :` : 'L\'organisateur vous propose :');
+
+    /** Fenêtre fermée (« Ouvrir » ou « Plus tard ») : le lien reste à portée dans un bandeau. */
     function hidePush() {
         $('[data-push]').hidden = true;
+        if (lastPush) showBanner({ intro: pushIntro(lastPush), label: lastPush.label, icon: lastPush.icon, url: lastPush.url });
+        lastPush = null;
         pushReturn?.focus?.();
         pushReturn = null;
+    }
+
+    /** Bandeau en haut de la réunion : lien proposé (invité) ou lien envoyé aux invités (organisateur). */
+    function showBanner({ intro, label, icon, url }) {
+        const banner = $('[data-banner]');
+        if (!banner) return;
+        $('[data-banner-intro]').textContent = intro;
+        $('[data-banner-label]').textContent = label || '';
+        $('[data-banner-icon]').className = `fa-solid fa-${iconName(icon)}`;
+        const open = $('[data-banner-open]');
+        open.hidden = !isHttps(url);
+        if (isHttps(url)) open.href = url; else open.removeAttribute('href');
+        banner.hidden = false;
+    }
+
+    function actionLink(a, className) {
+        const link = document.createElement('a');
+        link.className = className;
+        link.href = a.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.append(faIcon(a.icon, ' me-2'), document.createTextNode(a.label));
+        return link;
+    }
+
+    /** Liens de ZUKO de l'organisateur (menu « Dans ZUKO » et écran de fin), à jour pendant la réunion. */
+    function renderActions(actions) {
+        if (!cfg.isHost) return;
+        cfg.actions = actions.filter((a) => a && isHttps(a.url) && typeof a.label === 'string');
+        const heads = $$('[data-zuko-head]');
+        if (heads.length) {
+            const menu = heads[0].parentElement;
+            $$('[data-zuko-item]', menu).forEach((li) => li.parentNode.removeChild(li));
+            heads.forEach((h) => { h.hidden = cfg.actions.length === 0; });
+            cfg.actions.forEach((a, index) => {
+                const li = document.createElement('li');
+                li.dataset.zukoItem = '';
+                li.append(actionLink(a, 'dropdown-item'));
+                menu.append(li);
+                if (a.push) {
+                    const li2 = document.createElement('li');
+                    li2.dataset.zukoItem = '';
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'dropdown-item ps-5 small';
+                    btn.append(faIcon('share-from-square', ' me-2'), document.createTextNode('Montrer aux invités'));
+                    btn.addEventListener('click', () => pushAction(index));
+                    li2.append(btn);
+                    menu.append(li2);
+                }
+            });
+        }
+        const next = $('[data-next]');
+        if (next) {
+            next.hidden = cfg.actions.length === 0;
+            $('[data-next-list]').replaceChildren(...cfg.actions.map((a, i) => actionLink(a, `btn ${i === 0 ? 'btn-zm' : 'btn-outline-light'}`)));
+        }
+    }
+
+    /** ZUKO a ajouté un lien pendant la réunion : il rejoint le menu ; montré aux invités ou non. */
+    function receiveZukoAction(notice) {
+        if (!cfg.isHost || !notice || !Array.isArray(notice.actions)) return;
+        renderActions(notice.actions);
+        const added = notice.added || {};
+        if (typeof added.label !== 'string') return;
+        if (notice.shown) {
+            const intro = notice.guests > 1 ? `Envoyé par ZUKO aux ${notice.guests} invités :` : 'Envoyé par ZUKO à l\'invité :';
+            showBanner({ intro, label: added.label, icon: added.icon, url: added.url });
+            ping();
+        } else {
+            toast(`Nouveau lien de ZUKO dans le menu : « ${added.label} ».`);
+        }
     }
 
     function ping() {
@@ -712,6 +993,582 @@
         o.connect(g).connect(c.destination);
         o.start();
         o.stop(c.currentTime + 0.35);
+    }
+
+    /* ---------- Réactions ---------- */
+
+    // Clé envoyée → [emoji, nom de la réaction, ce que les autres entendent (lecteur d'écran)].
+    const REACTIONS = {
+        thumbs: ['👍', 'J\'aime', 'aime'],
+        clap: ['👏', 'Applaudir', 'applaudit'],
+        heart: ['❤️', 'J\'adore', 'adore'],
+        laugh: ['😂', 'Rire', 'rit'],
+        party: ['🎉', 'Bravo', 'dit bravo'],
+    };
+
+    function react(key) {
+        if (!REACTIONS[key] || state.view !== 'call' || Date.now() - state.lastReaction < 700) return;
+        state.lastReaction = Date.now();
+        state.outbox.push({ to: null, type: 'reaction', payload: key });
+        showReaction(state.me, key, 'Vous');
+        kick(true);
+    }
+
+    /** Réaction affichée quelques secondes sur la tuile de son auteur, et annoncée aux lecteurs d'écran. */
+    function showReaction(id, key, name) {
+        const [emoji, label, verb] = REACTIONS[key] || [];
+        if (!emoji) return;
+        const tile = id === state.me ? localTile : state.peers.get(id)?.tile;
+        if (tile) {
+            const el = document.createElement('div');
+            el.className = 'zm-reaction';
+            el.setAttribute('aria-hidden', 'true');
+            el.textContent = emoji;
+            el.style.setProperty('--zm-x', `${35 + Math.random() * 30}%`);
+            tile.append(el);
+            setTimeout(() => el.remove(), 4000);
+        }
+        announce(id === state.me ? `Réaction envoyée : ${label}` : `${name} ${verb}`);
+    }
+
+    function announce(text) {
+        const el = $('[data-sr-live]');
+        el.textContent = '';
+        setTimeout(() => { el.textContent = text; }, 50);
+    }
+
+    /* ---------- Sondage rapide ---------- */
+
+    async function pollRequest(body) {
+        const res = await api(cfg.endpoints.poll, body).catch(() => null);
+        const data = res ? await res.json().catch(() => ({})) : {};
+        if (data.poll !== undefined) { state.poll = data.poll; renderPoll(); }
+        if (!res || !res.ok) {
+            const first = data.errors ? Object.values(data.errors)[0]?.[0] : null;
+            return { ok: false, message: first || data.message || 'Action impossible : vérifiez votre connexion.' };
+        }
+        return { ok: true };
+    }
+
+    function loadPoll() { return pollRequest({ action: 'show' }); }
+
+    function receivePoll(payload) {
+        const known = state.poll && state.poll.id === payload.id;
+        state.poll = { ...payload, my_vote: known ? state.poll.my_vote : null };
+        if (payload.change === 'created' && state.panel !== 'poll') {
+            $('[data-poll-badge]').hidden = false;
+            toast(`${payload.author} pose une question : ${payload.question}`, { label: 'Répondre', run: () => openPanel('poll') });
+            ping();
+        }
+        if (payload.change === 'closed') announce(`Sondage clos : ${payload.question}`);
+        renderPoll();
+    }
+
+    function renderPoll() {
+        const view = $('[data-poll-view]');
+        const p = state.poll;
+        const form = $('[data-poll-form]');
+        $('[data-poll-empty]').hidden = !!p;
+        view.replaceChildren();
+        if (form) form.hidden = !!p && !p.closed;
+        if (!p) return;
+
+        const q = document.createElement('h3');
+        q.className = 'zm-poll-question';
+        q.textContent = p.question;
+        const by = document.createElement('p');
+        by.className = 'small text-white-50 mb-3';
+        by.textContent = `Sondage de ${p.author}${p.closed ? ' · clos' : ''}`;
+        view.append(q, by);
+
+        const canVote = !p.closed && p.my_vote === null;
+        if (canVote && !isOrganizer()) {
+            // Invités : on répond d'abord, les résultats s'affichent ensuite (pas d'influence).
+            p.options.forEach((o, i) => {
+                const b = button(o.label, 'btn-outline-primary zm-poll-choice', () => vote(i, b));
+                b.classList.remove('ms-1');
+                view.append(b);
+            });
+        } else {
+            // Organisateur : résultats en direct ; tant qu'il n'a pas répondu, chaque ligne est un bouton de vote.
+            p.options.forEach((o, i) => {
+                const row = document.createElement(canVote ? 'button' : 'div');
+                if (canVote) {
+                    row.type = 'button';
+                    row.title = `Répondre « ${o.label} »`;
+                    row.classList.add('zm-poll-choice');
+                    row.addEventListener('click', () => vote(i, row));
+                }
+                row.className = 'zm-poll-result' + (canVote ? ' zm-poll-choice is-votable' : '') + (p.my_vote === i ? ' is-mine' : '');
+                const head = document.createElement('div');
+                head.className = 'zm-poll-result-head';
+                const label = document.createElement('span');
+                label.textContent = o.label + (p.my_vote === i ? ' (votre réponse)' : '');
+                const pct = p.total ? Math.round((o.votes / p.total) * 100) : 0;
+                const count = document.createElement('span');
+                count.className = 'text-white-50 text-nowrap';
+                count.textContent = `${o.votes} · ${pct} %`;
+                head.append(label, count);
+                const bar = document.createElement('div');
+                bar.className = 'zm-poll-bar';
+                bar.setAttribute('role', 'presentation');
+                const fill = document.createElement('span');
+                fill.style.width = `${pct}%`;
+                bar.append(fill);
+                row.append(head, bar);
+                view.append(row);
+            });
+        }
+        const total = document.createElement('p');
+        total.className = 'small text-white-50 mb-2';
+        total.setAttribute('aria-live', 'polite');
+        total.textContent = `${p.total} réponse${p.total > 1 ? 's' : ''}${canVote ? (isOrganizer() ? ' · touchez une réponse pour voter' : ' · résultats après votre réponse') : ''}`;
+        view.append(total);
+        if (isOrganizer() && !p.closed) {
+            const close = button('Clore le sondage', 'btn-outline-secondary w-100', async () => {
+                close.disabled = true;
+                const r = await pollRequest({ action: 'close', poll: p.id });
+                if (!r.ok) { close.disabled = false; toast(r.message); }
+            });
+            close.classList.remove('ms-1');
+            view.append(close);
+        }
+    }
+
+    async function vote(choice, btn) {
+        $$('.zm-poll-choice').forEach((b) => { b.disabled = true; });
+        const r = await pollRequest({ action: 'vote', poll: state.poll.id, choice });
+        if (!r.ok) { toast(r.message); $$('.zm-poll-choice').forEach((b) => { b.disabled = false; }); return; }
+        announce('Merci, votre réponse est enregistrée.');
+        btn?.blur();
+    }
+
+    function pollOptionInput(value = '') {
+        const box = $('[data-poll-options]');
+        const n = box.children.length + 1;
+        const row = document.createElement('div');
+        row.className = 'zm-poll-option';
+        const id = `zm-poll-option-${rid().slice(0, 8)}`;
+        const label = document.createElement('label');
+        label.className = 'visually-hidden';
+        label.htmlFor = id;
+        label.textContent = `Réponse ${n}`;
+        const input = document.createElement('input');
+        input.id = id;
+        input.className = 'form-control form-control-sm';
+        input.maxLength = 80;
+        input.placeholder = `Réponse ${n}`;
+        input.value = value;
+        input.dataset.pollOption = '';
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-sm btn-link text-white-50';
+        remove.title = 'Retirer cette réponse';
+        remove.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i><span class="visually-hidden">Retirer cette réponse</span>';
+        remove.addEventListener('click', () => { row.remove(); refreshPollForm(); });
+        row.append(label, input, remove);
+        box.append(row);
+        refreshPollForm();
+        return input;
+    }
+
+    function refreshPollForm() {
+        const rows = $$('[data-poll-options] .zm-poll-option');
+        rows.forEach((row, i) => {
+            row.querySelector('label').textContent = `Réponse ${i + 1}`;
+            row.querySelector('input').placeholder = `Réponse ${i + 1}`;
+            row.querySelector('button').hidden = rows.length <= 2;
+        });
+        const add = $('[data-poll-add]');
+        if (add) add.hidden = rows.length >= 5;
+    }
+
+    async function createPoll(e) {
+        e.preventDefault();
+        const error = $('[data-poll-error]');
+        const question = $('[data-poll-question]').value.trim();
+        const options = $$('[data-poll-option]').map((i) => i.value.trim()).filter(Boolean);
+        error.hidden = true;
+        if (!question || options.length < 2) {
+            error.textContent = 'Écrivez la question et au moins deux réponses.';
+            error.hidden = false;
+            return;
+        }
+        const submit = e.target.querySelector('button.btn-zm');
+        submit.disabled = true;
+        const r = await pollRequest({ action: 'create', question, options });
+        submit.disabled = false;
+        if (!r.ok) { error.textContent = r.message; error.hidden = false; return; }
+        $('[data-poll-question]').value = '';
+        $('[data-poll-options]').replaceChildren();
+        pollOptionInput();
+        pollOptionInput();
+        toast('Sondage envoyé à tous les participants.');
+    }
+
+    /* ---------- Fichiers partagés ---------- */
+
+    function sizeText(bytes) {
+        if (bytes < 1024) return `${bytes} o`;
+        if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
+        return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`;
+    }
+
+    function participantHeaders() {
+        return { Accept: 'application/json', 'X-Participant': state.me, 'X-Participant-Token': state.token };
+    }
+
+    async function loadFiles() {
+        if (!cfg.files?.enabled || !state.me) return;
+        const res = await fetch(cfg.endpoints.files, { headers: participantHeaders() }).catch(() => null);
+        const data = res && res.ok ? await res.json().catch(() => null) : null;
+        if (!data) return;
+        state.files = new Map(data.files.map((f) => [f.id, f]));
+        state.filesLoaded = true;
+        renderFiles();
+    }
+
+    function fileStatus(text, error) {
+        const el = $('[data-file-status]');
+        el.textContent = text;
+        el.classList.toggle('is-error', !!error);
+    }
+
+    function renderFiles() {
+        const list = $('[data-files]');
+        if (!list) return;
+        const files = [...state.files.values()].reverse();
+        $('[data-files-empty]').hidden = files.length > 0;
+        list.replaceChildren(...files.map((f) => {
+            const li = document.createElement('li');
+            li.className = 'zm-file';
+            const icon = document.createElement('span');
+            icon.className = 'zm-file-icon';
+            icon.innerHTML = '<i class="fa-solid fa-file" aria-hidden="true"></i>';
+            const text = document.createElement('span');
+            text.className = 'zm-file-text';
+            const name = document.createElement('span');
+            name.className = 'zm-file-name';
+            name.textContent = f.name;
+            name.title = f.name;
+            const meta = document.createElement('span');
+            meta.className = 'zm-file-meta';
+            meta.textContent = `${sizeText(f.size)} · ${f.mine ? 'vous' : f.by} · ${clockText(f.at)}`;
+            text.append(name, meta);
+            li.append(icon, text, iconButton('fa-download', `Télécharger ${f.name}`, () => downloadFile(f)));
+            if (f.mine || isOrganizer()) {
+                li.append(iconButton('fa-trash-can', `Retirer ${f.name}`, () => {
+                    if (confirm(`Retirer « ${f.name} » pour tous les participants ?`)) removeFile(f);
+                }));
+            }
+            li.querySelectorAll('.btn-link').forEach((b) => b.classList.replace('text-white-50', 'text-secondary'));
+            return li;
+        }));
+    }
+
+    function uploadFile(file) {
+        if (!file) return;
+        const max = (cfg.files?.max_mb || 20) * 1024 * 1024;
+        if (file.size > max) return fileStatus(`« ${file.name} » est trop lourd : ${cfg.files.max_mb} Mo au plus.`, true);
+        if (file.size === 0) return fileStatus('Ce fichier est vide.', true);
+        const progress = $('[data-file-progress]');
+        const bar = progress.querySelector('.progress-bar');
+        const pick = $('[data-file-pick]');
+        pick.disabled = true;
+        progress.hidden = false;
+        bar.style.width = '0%';
+        fileStatus(`Envoi de « ${file.name} »…`);
+        const form = new FormData();
+        form.append('file', file);
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', cfg.endpoints.files);
+        for (const [k, v] of Object.entries(participantHeaders())) xhr.setRequestHeader(k, v);
+        xhr.upload.addEventListener('progress', (e) => {
+            if (!e.lengthComputable) return;
+            const pct = Math.round((e.loaded / e.total) * 100);
+            bar.style.width = `${pct}%`;
+            progress.setAttribute('aria-valuenow', String(pct));
+        });
+        xhr.addEventListener('loadend', () => {
+            pick.disabled = false;
+            progress.hidden = true;
+            let data = {};
+            try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* réponse non JSON */ }
+            if (xhr.status === 201 && data.file) {
+                state.files.set(data.file.id, data.file);
+                renderFiles();
+                fileStatus(`« ${data.file.name} » est partagé avec les participants.`);
+                return;
+            }
+            const message = data.errors?.file?.[0] || data.message
+                || (xhr.status === 413 ? `Fichier trop lourd : ${cfg.files.max_mb} Mo au plus.` : xhr.status === 429 ? 'Trop d\'envois d\'un coup : patientez une minute.' : 'Envoi impossible : vérifiez votre connexion.');
+            fileStatus(message, true);
+        });
+        xhr.send(form);
+    }
+
+    /** Téléchargement avec l'identification du participant (jamais de lien direct vers le fichier). */
+    async function downloadFile(f) {
+        fileStatus(`Téléchargement de « ${f.name} »…`);
+        const res = await fetch(`${cfg.endpoints.files}/${encodeURIComponent(f.id)}`, { headers: participantHeaders() }).catch(() => null);
+        if (!res || !res.ok) {
+            if (res?.status === 404) { state.files.delete(f.id); renderFiles(); }
+            return fileStatus(res?.status === 404 ? 'Ce fichier n\'est plus disponible.' : 'Téléchargement impossible : vérifiez votre connexion.', true);
+        }
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = f.name;
+        a.rel = 'noopener';
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        fileStatus('');
+    }
+
+    async function removeFile(f) {
+        const res = await fetch(`${cfg.endpoints.files}/${encodeURIComponent(f.id)}`, { method: 'DELETE', headers: participantHeaders() }).catch(() => null);
+        if (!res || (!res.ok && res.status !== 404)) return fileStatus('Impossible de retirer ce fichier.', true);
+        state.files.delete(f.id);
+        renderFiles();
+    }
+
+    function receiveFile(payload) {
+        if (payload.action === 'removed') {
+            state.files.delete(payload.id);
+        } else if (payload.action === 'added' && payload.id) {
+            state.files.set(payload.id, { ...payload, mine: false });
+            if (state.panel !== 'files') {
+                const badge = $('[data-files-badge]');
+                if (badge) { badge.hidden = false; badge.textContent = '•'; }
+                toast(`${payload.by} partage « ${payload.name} ».`, { label: 'Voir', run: () => openPanel('files') });
+            }
+        }
+        renderFiles();
+    }
+
+    /* ---------- Sous-titres et compte rendu ---------- */
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const captions = {
+        enabled: false,        // activés par l'organisateur
+        consent: null,         // mon accord (vu par le serveur) : true, false ou null
+        asking: false,
+        show: localStorage.getItem('zm-captions-show') !== '0',
+        rec: null,
+        wanted: false,
+        quickEnds: 0,
+        startedAt: 0,
+        unsupported: !SpeechRec,
+        lines: [],
+        interim: '',
+    };
+
+    /** État reçu à chaque échange : sous-titres activés ou non, et mon accord. */
+    function syncCaptions(enabled, consent) {
+        const changed = enabled !== captions.enabled;
+        captions.enabled = enabled;
+        if (!captions.asking) captions.consent = consent ?? null;
+        if (changed) {
+            if (enabled) {
+                if (captions.unsupported) {
+                    toast('L\'organisateur a activé les sous-titres. Sous-titres indisponibles dans ce navigateur : votre voix ne sera pas transcrite, mais vous pouvez lire ceux des autres.');
+                } else if (captions.consent === null) {
+                    askConsent();
+                }
+            } else {
+                hideConsent();
+                captions.lines = [];
+                captions.interim = '';
+                if (state.joinedAt && Date.now() - state.joinedAt > 3000) toast('Les sous-titres sont désactivés.');
+            }
+        }
+        if (!enabled && captions.consent !== null) captions.consent = null;
+        updateRecognition();
+        refreshCaptionsUi();
+    }
+
+    let consentReturn = null;
+    function askConsent() {
+        if (captions.unsupported) return;
+        const box = $('[data-consent]');
+        if (!box.hidden) return;
+        consentReturn = document.activeElement;
+        box.hidden = false;
+        ping();
+        $('[data-consent-yes]').focus();
+    }
+
+    function hideConsent() {
+        const box = $('[data-consent]');
+        if (box.hidden) return;
+        box.hidden = true;
+        consentReturn?.focus?.();
+        consentReturn = null;
+    }
+
+    async function answerConsent(yes) {
+        hideConsent();
+        captions.asking = true;
+        const res = await api(cfg.endpoints.captions, { consent: yes }).catch(() => null);
+        captions.asking = false;
+        if (!res || !res.ok) {
+            toast('Réponse non enregistrée : vérifiez votre connexion.');
+            refreshCaptionsUi();
+            return;
+        }
+        captions.consent = yes;
+        toast(yes ? 'Merci. Votre voix est transcrite tant que votre micro est ouvert.' : 'Votre voix ne sera pas transcrite.');
+        updateRecognition();
+        refreshCaptionsUi();
+    }
+
+    /** Transcription de MON micro seulement : sous-titres activés, accord donné, micro ouvert. */
+    function updateRecognition() {
+        const want = !captions.unsupported && captions.enabled && captions.consent === true && state.view === 'call' && state.media.audio && !!audioTrack();
+        captions.wanted = want;
+        if (want && !captions.rec) startRecognition();
+        if (!want && captions.rec) stopRecognition();
+    }
+
+    function startRecognition() {
+        let rec;
+        try {
+            rec = new SpeechRec();
+        } catch (e) {
+            captions.unsupported = true;
+            return;
+        }
+        rec.lang = 'fr-FR';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        rec.onresult = (e) => {
+            let interim = '';
+            for (let i = e.resultIndex; i < e.results.length; i++) {
+                const r = e.results[i];
+                const text = (r[0]?.transcript || '').trim();
+                if (!text) continue;
+                if (r.isFinal) sendCaption(text); else interim += (interim ? ' ' : '') + text;
+            }
+            captions.interim = interim;
+            renderCaptions();
+        };
+        rec.onerror = (e) => {
+            if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'language-not-supported') {
+                captions.unsupported = true;
+                captions.wanted = false;
+                toast('Sous-titres indisponibles dans ce navigateur : votre voix ne sera pas transcrite.');
+                refreshCaptionsUi();
+            }
+        };
+        rec.onend = () => {
+            if (captions.rec !== rec) return;
+            captions.rec = null;
+            captions.interim = '';
+            // Arrêt après un silence : on relance, sauf arrêts en série (service injoignable).
+            captions.quickEnds = Date.now() - captions.startedAt < 2000 ? captions.quickEnds + 1 : 0;
+            if (captions.quickEnds >= 5) {
+                captions.unsupported = true;
+                toast('Sous-titres indisponibles dans ce navigateur pour le moment : votre voix n\'est pas transcrite.');
+                refreshCaptionsUi();
+                return;
+            }
+            if (captions.wanted) setTimeout(updateRecognition, 300 * (captions.quickEnds + 1));
+        };
+        captions.rec = rec;
+        captions.startedAt = Date.now();
+        try { rec.start(); } catch (e) { captions.rec = null; }
+    }
+
+    function stopRecognition() {
+        const rec = captions.rec;
+        captions.rec = null;
+        captions.interim = '';
+        if (rec) { rec.onend = null; rec.onresult = null; try { rec.abort(); } catch (e) { /* déjà arrêtée */ } }
+        renderCaptions();
+    }
+
+    function sendCaption(text) {
+        const line = text.slice(0, 500);
+        state.outbox.push({ to: null, type: 'caption', payload: line });
+        addCaption('Vous', line);
+        kick(true);
+    }
+
+    function addCaption(name, text) {
+        captions.lines.push({ name, text, at: Date.now() });
+        captions.lines = captions.lines.slice(-3);
+        renderCaptions();
+        setTimeout(renderCaptions, 8100);
+    }
+
+    function renderCaptions() {
+        const box = $('[data-captions]');
+        const now = Date.now();
+        captions.lines = captions.lines.filter((l) => now - l.at < 8000);
+        const visible = captions.enabled && captions.show && state.view === 'call';
+        box.hidden = !visible || (!captions.lines.length && !captions.interim);
+        if (box.hidden) return;
+        const rows = captions.lines.map((l) => {
+            const p = document.createElement('p');
+            p.className = 'zm-caption mb-0';
+            const who = document.createElement('strong');
+            who.textContent = l.name;
+            p.append(who, document.createTextNode(l.text));
+            return p;
+        });
+        if (captions.interim) {
+            const p = document.createElement('p');
+            p.className = 'zm-caption is-interim mb-0';
+            p.setAttribute('aria-hidden', 'true');
+            p.textContent = captions.interim;
+            rows.push(p);
+        }
+        box.replaceChildren(...rows);
+    }
+
+    function setCaptionsShown(on) {
+        captions.show = on;
+        localStorage.setItem('zm-captions-show', on ? '1' : '0');
+        refreshCaptionsUi();
+    }
+
+    function refreshCaptionsUi() {
+        const toggle = $('[data-captions-toggle]');
+        toggle.hidden = !captions.enabled;
+        toggle.setAttribute('aria-pressed', String(captions.show));
+        toggle.classList.toggle('is-active', captions.show);
+        // Bouton à bascule : libellé fixe, état donné par aria-pressed.
+        toggle.title = captions.show ? 'Afficher les sous-titres (activé)' : 'Afficher les sous-titres';
+        const sw = $('[data-captions-switch]');
+        if (sw && document.activeElement !== sw) sw.checked = captions.enabled;
+        const show = $('[data-captions-show]');
+        show.checked = captions.show;
+        show.disabled = !captions.enabled;
+        const status = $('[data-captions-status]');
+        const change = $('[data-consent-change]');
+        change.hidden = true;
+        if (!captions.enabled) {
+            status.textContent = 'Les sous-titres ne sont pas activés par l\'organisateur.';
+        } else if (captions.unsupported) {
+            status.textContent = 'Sous-titres indisponibles dans ce navigateur : votre voix n\'est pas transcrite. Vous voyez ceux des autres.';
+        } else if (captions.consent === true) {
+            status.textContent = state.media.audio ? 'Votre voix est transcrite (micro ouvert).' : 'Votre voix sera transcrite quand votre micro sera ouvert.';
+            change.textContent = 'Ne plus transcrire ma voix';
+            change.hidden = false;
+        } else {
+            status.textContent = captions.consent === false ? 'Votre voix n\'est pas transcrite (vous avez refusé).' : 'Votre accord est demandé pour transcrire votre voix.';
+            change.textContent = 'Accepter la transcription de ma voix';
+            change.hidden = false;
+        }
+        $$('.zm-tile').forEach((tile) => {
+            const p = tile.dataset.id === state.me ? { captions: captions.consent } : state.people.get(tile.dataset.id);
+            const cc = tile.querySelector('.zm-cc');
+            if (cc) cc.hidden = !(captions.enabled && p?.captions === true);
+        });
+        renderCaptions();
     }
 
     /* ---------- Messages ---------- */
@@ -750,13 +1607,15 @@
         }
     }
 
+    const PANEL_TITLES = { chat: 'Messages', notes: 'Notes', people: 'Participants', settings: 'Réglages', poll: 'Sondage', files: 'Fichiers' };
+
     function openPanel(which) {
         const panel = $('[data-panel]');
         if (state.panel === 'notes' && which !== 'notes') saveNotes(true);
         if (state.panel === which) { closePanel(); return; }
         state.panel = which;
         panel.hidden = false;
-        $('[data-panel-title]').textContent = { chat: 'Messages', notes: 'Notes', people: 'Participants' }[which];
+        $('[data-panel-title]').textContent = PANEL_TITLES[which] || '';
         $$('[data-panel-body]').forEach((b) => { b.hidden = b.dataset.panelBody !== which; });
         if (which === 'chat') {
             state.unread = 0;
@@ -764,6 +1623,15 @@
             $('[data-chat-input]').focus();
         }
         if (which === 'notes') openNotes();
+        if (which === 'poll') {
+            $('[data-poll-badge]').hidden = true;
+            renderPoll();
+        }
+        if (which === 'files') {
+            const badge = $('[data-files-badge]');
+            if (badge) badge.hidden = true;
+            if (!state.filesLoaded) loadFiles(); else renderFiles();
+        }
     }
 
     function closePanel() {
@@ -866,16 +1734,31 @@
         syncWaiting(data.waiting || []);
         const lobby = $('[data-lobby-switch]');
         if (lobby && document.activeElement !== lobby) lobby.checked = !!data.lobby;
+        syncCaptions(!!data.captions, data.me.captions);
         for (const s of data.signals || []) {
             state.after = Math.max(state.after, s.id);
             if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
             if (s.type === 'push') { try { showPush(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'action') { try { receiveZukoAction(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'reaction') { if (s.from) showReaction(s.from, s.payload, s.name || 'Quelqu\'un'); continue; }
+            if (s.type === 'poll') { try { receivePoll(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'file') { try { receiveFile(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'caption') { if (captions.enabled) addCaption(s.name || '…', s.payload); continue; }
+            if (s.type === 'lower') {
+                if (state.media.hand) {
+                    state.media.hand = false;
+                    refreshLocalUi();
+                    toast('L\'organisateur a baissé votre main.');
+                }
+                continue;
+            }
             if (s.type === 'mute') {
                 if (state.media.audio && audioTrack()) {
                     state.media.audio = false;
                     audioTrack().enabled = false;
                     refreshLocalUi();
                     toast('L\'organisateur a coupé votre micro. Réactivez-le quand vous voulez parler.');
+                    updateRecognition();
                 }
                 continue;
             }
@@ -949,6 +1832,7 @@
         renderPeople();
         keepAwake();
         kick();
+        loadPoll();
         if (isOrganizer() && state.people.size === 0) {
             toast('Vous êtes seul pour l\'instant. Envoyez le lien aux participants.', { label: 'Copier le lien', run: copyLink });
         }
@@ -978,6 +1862,10 @@
         for (const peer of state.peers.values()) peer.close();
         state.peers.clear();
         state.people.clear();
+        stopBlur();
+        captions.wanted = false;
+        stopRecognition();
+        hideConsent();
         stopTracks(state.local);
         stopTracks(state.screen);
         state.me = null;
@@ -1076,6 +1964,41 @@
         await startPreview();
     }));
     $('[data-name]').addEventListener('input', () => updateLocalTile());
+    $$('[data-blur]').forEach((b) => b.addEventListener('click', toggleBlur));
+    $$('[data-blur-switch]').forEach((input) => input.addEventListener('change', () => { if (input.checked !== state.effects.blur) toggleBlur(); }));
+    $$('[data-noise]').forEach((input) => input.addEventListener('change', () => setNoise(input.checked)));
+    $$('[data-open-settings]').forEach((b) => b.addEventListener('click', () => openPanel('settings')));
+    $$('[data-react]').forEach((b) => b.addEventListener('click', () => react(b.dataset.react)));
+    $('[data-captions-toggle]').addEventListener('click', () => setCaptionsShown(!captions.show));
+    $('[data-captions-show]').addEventListener('change', (e) => setCaptionsShown(e.target.checked));
+    $('[data-captions-switch]')?.addEventListener('change', (e) => {
+        hostAction('captions', null, e.target.checked);
+        toast(e.target.checked ? 'Sous-titres activés : chaque participant donne d\'abord son accord.' : 'Sous-titres désactivés.');
+    });
+    $('[data-consent-yes]').addEventListener('click', () => answerConsent(true));
+    $('[data-consent-no]').addEventListener('click', () => answerConsent(false));
+    $('[data-consent-change]').addEventListener('click', () => (captions.consent === true ? answerConsent(false) : askConsent()));
+    $('[data-consent]').addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); hideConsent(); }
+        if (e.key === 'Tab') {
+            const items = [$('[data-consent-yes]'), $('[data-consent-no]')];
+            const i = items.indexOf(document.activeElement);
+            e.preventDefault();
+            items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
+        }
+    });
+    $('[data-file-pick]')?.addEventListener('click', () => $('[data-file-input]').click());
+    $('[data-file-input]')?.addEventListener('change', (e) => { uploadFile(e.target.files[0]); e.target.value = ''; });
+    // Glisser-déposer un fichier sur le panneau « Fichiers ».
+    const filesPanel = $('[data-panel-body="files"]');
+    filesPanel?.addEventListener('dragover', (e) => { e.preventDefault(); });
+    filesPanel?.addEventListener('drop', (e) => { e.preventDefault(); uploadFile(e.dataTransfer.files[0]); });
+    if ($('[data-poll-form]')) {
+        $('[data-poll-form]').addEventListener('submit', createPoll);
+        $('[data-poll-add]').addEventListener('click', () => pollOptionInput().focus());
+        pollOptionInput();
+        pollOptionInput();
+    }
     $$('[data-leave]').forEach((b) => b.addEventListener('click', () => end('left')));
     $('[data-rejoin]').addEventListener('click', () => location.reload());
     $('[data-end-all]')?.addEventListener('click', endForAll);
@@ -1105,7 +2028,8 @@
         input.value = '';
         kick(true);
     });
-    $$('[data-push-action]').forEach((b) => b.addEventListener('click', () => pushAction(Number(b.dataset.pushAction))));
+    if (cfg.isHost) renderActions(cfg.actions || []);
+    $('[data-banner-close]')?.addEventListener('click', () => { $('[data-banner]').hidden = true; });
     $('[data-push-open]').addEventListener('click', () => setTimeout(hidePush, 300));
     $('[data-push-close]').addEventListener('click', hidePush);
     $('[data-push]').addEventListener('keydown', (e) => {
