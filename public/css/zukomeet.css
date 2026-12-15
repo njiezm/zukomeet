@@ -267,6 +267,13 @@
 .zm-push[hidden] { display: none; }
 .zm-push-card { width: min(100%, 460px); padding: 2rem 1.5rem; border-radius: 18px; background: #fff; color: #1b2738; text-align: center; box-shadow: 0 20px 50px rgba(0, 0, 0, .4); }
 .zm-push-card h2 { color: var(--zm-navy); font-weight: 800; }
+.zm-banner { display: flex; align-items: center; gap: .75rem; margin: 12px 12px 0; padding: .6rem .75rem .6rem 1rem; border-radius: 12px; background: #fff; color: #1b2738; box-shadow: 0 6px 20px rgba(0, 0, 0, .3); }
+.zm-banner[hidden] { display: none; }
+.zm-banner > .fa-solid { color: var(--zm-navy); }
+.zm-banner-text { flex: 1; min-width: 0; }
+.zm-banner-text strong { color: var(--zm-navy); }
+.zm-banner-close { border: 0; background: transparent; color: #5b6b80; width: 2rem; height: 2rem; border-radius: 8px; }
+.zm-banner-close:hover, .zm-banner-close:focus-visible { background: #eef2f7; color: #1b2738; }
 
 @media (max-width: 760px) {
     .zm-stage { padding: 8px 8px 0; }

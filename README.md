@@ -22,7 +22,8 @@ Visio et appels audio de ZUKO, directement dans le navigateur, sans abonnement �
 - Salle personnelle permanente à `/p/{nom}` : salle d'attente toujours active (son lien peut circuler).
 - Notes de l'organisateur, enregistrées automatiquement et envoyées dans ZUKO.
 - Liens de ZUKO dans le menu de l'organisateur (« Créer le devis »…) ; certains peuvent être montrés en grand aux
-  invités avec un bouton « Ouvrir ».
+  invités avec un bouton « Ouvrir ». ZUKO peut aussi en proposer un pendant l'appel (« Signer le devis ») : les invités
+  le voient en quelques secondes, l'organisateur voit qu'il a été envoyé.
 - Écran de fin : durée, participants et suites à donner pour l'organisateur ; « Merci » pour les invités.
 - Page **Tester mon matériel** (`/test`) : caméra, micro, haut-parleur, connexion et relais.
 - Réduction du bruit (activée par défaut, réglable avant d'entrer, dans « Réglages » et sur `/test`) et flou
@@ -59,6 +60,8 @@ Contrat complet : `docs/CONTRAT-ZUKO.md` (avec les précisions propres à ZUKO M
     facultativement `cohost_zuko_user_ids`, `slug`, `kind`, `actions`, `events_url`. Renvoie `code`, `url`, `slug`,
     `kind`, `cohost_zuko_user_ids`. Une même `external_ref` renvoie toujours la même salle.
   - `GET /api/v1/rooms/{code}` donne les personnes présentes et celles qui attendent.
+  - `POST /api/v1/rooms/{external_ref}/actions` : lien proposé pendant la réunion (`label`, `url` https sur le
+    domaine de ZUKO, `icon`, `push`) ; 409 si aucun invité n'est là.
   - `GET /api/v1/health` : état de la base, du cron, de la dernière sauvegarde, du relais et des évènements en attente.
 - **Évènements vers ZUKO** (salles dont `external_ref` commence par `zuko-`) : `participant.waiting`,
   `participant.joined`, `participant.left`, `room.ended`, `notes.saved`, `transcript.saved` (compte rendu, si les sous-titres ont été activés).

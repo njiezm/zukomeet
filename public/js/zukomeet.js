@@ -865,27 +865,121 @@
     async function pushAction(index) {
         const res = await api(cfg.endpoints.action, { action: 'push', index }).catch(() => null);
         const data = res ? await res.json().catch(() => ({})) : {};
-        toast(res && res.ok ? `« ${data.pushed} » est affiché chez les invités.` : (data.message || 'Action impossible : vérifiez votre connexion.'));
+        if (res && res.ok) {
+            const action = (cfg.actions || [])[index] || {};
+            showBanner({ intro: 'Affiché chez les invités :', label: data.pushed, icon: action.icon, url: action.url });
+        } else {
+            toast(data.message || 'Action impossible : vérifiez votre connexion.');
+        }
+    }
+
+    const isHttps = (url) => /^https:\/\/[^\s]+$/.test(url || '');
+    const iconName = (icon) => (/^[a-z0-9-]{1,40}$/.test(icon || '') ? icon : 'arrow-up-right-from-square');
+
+    function faIcon(icon, extra = '') {
+        const i = document.createElement('i');
+        i.className = `fa-solid fa-${iconName(icon)}${extra}`;
+        i.setAttribute('aria-hidden', 'true');
+        return i;
     }
 
     let pushReturn = null;
+    let lastPush = null;
     function showPush(push) {
-        if (!push || !/^https:\/\//.test(push.url || '')) return;
+        if (!push || !isHttps(push.url) || typeof push.label !== 'string') return;
         const box = $('[data-push]');
+        lastPush = push;
         pushReturn = document.activeElement;
-        $('[data-push-by]').textContent = push.by ? `${push.by} vous propose :` : 'L\'organisateur vous propose :';
+        $('[data-push-by]').textContent = pushIntro(push);
         $('[data-push-label]').textContent = push.label;
-        $('[data-push-icon]').className = `fa-solid fa-${/^[a-z0-9-]+$/.test(push.icon || '') ? push.icon : 'arrow-up-right-from-square'} me-2`;
+        $('[data-push-icon]').className = `fa-solid fa-${iconName(push.icon)} me-2`;
         $('[data-push-open]').href = push.url;
         box.hidden = false;
         ping();
         $('[data-push-open]').focus();
     }
 
+    const pushIntro = (push) => (push.by ? `${push.by} vous propose :` : 'L\'organisateur vous propose :');
+
+    /** Fenêtre fermée (« Ouvrir » ou « Plus tard ») : le lien reste à portée dans un bandeau. */
     function hidePush() {
         $('[data-push]').hidden = true;
+        if (lastPush) showBanner({ intro: pushIntro(lastPush), label: lastPush.label, icon: lastPush.icon, url: lastPush.url });
+        lastPush = null;
         pushReturn?.focus?.();
         pushReturn = null;
+    }
+
+    /** Bandeau en haut de la réunion : lien proposé (invité) ou lien envoyé aux invités (organisateur). */
+    function showBanner({ intro, label, icon, url }) {
+        const banner = $('[data-banner]');
+        if (!banner) return;
+        $('[data-banner-intro]').textContent = intro;
+        $('[data-banner-label]').textContent = label || '';
+        $('[data-banner-icon]').className = `fa-solid fa-${iconName(icon)}`;
+        const open = $('[data-banner-open]');
+        open.hidden = !isHttps(url);
+        if (isHttps(url)) open.href = url; else open.removeAttribute('href');
+        banner.hidden = false;
+    }
+
+    function actionLink(a, className) {
+        const link = document.createElement('a');
+        link.className = className;
+        link.href = a.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.append(faIcon(a.icon, ' me-2'), document.createTextNode(a.label));
+        return link;
+    }
+
+    /** Liens de ZUKO de l'organisateur (menu « Dans ZUKO » et écran de fin), à jour pendant la réunion. */
+    function renderActions(actions) {
+        if (!cfg.isHost) return;
+        cfg.actions = actions.filter((a) => a && isHttps(a.url) && typeof a.label === 'string');
+        const heads = $$('[data-zuko-head]');
+        if (heads.length) {
+            const menu = heads[0].parentElement;
+            $$('[data-zuko-item]', menu).forEach((li) => li.parentNode.removeChild(li));
+            heads.forEach((h) => { h.hidden = cfg.actions.length === 0; });
+            cfg.actions.forEach((a, index) => {
+                const li = document.createElement('li');
+                li.dataset.zukoItem = '';
+                li.append(actionLink(a, 'dropdown-item'));
+                menu.append(li);
+                if (a.push) {
+                    const li2 = document.createElement('li');
+                    li2.dataset.zukoItem = '';
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'dropdown-item ps-5 small';
+                    btn.append(faIcon('share-from-square', ' me-2'), document.createTextNode('Montrer aux invités'));
+                    btn.addEventListener('click', () => pushAction(index));
+                    li2.append(btn);
+                    menu.append(li2);
+                }
+            });
+        }
+        const next = $('[data-next]');
+        if (next) {
+            next.hidden = cfg.actions.length === 0;
+            $('[data-next-list]').replaceChildren(...cfg.actions.map((a, i) => actionLink(a, `btn ${i === 0 ? 'btn-zm' : 'btn-outline-light'}`)));
+        }
+    }
+
+    /** ZUKO a ajouté un lien pendant la réunion : il rejoint le menu ; montré aux invités ou non. */
+    function receiveZukoAction(notice) {
+        if (!cfg.isHost || !notice || !Array.isArray(notice.actions)) return;
+        renderActions(notice.actions);
+        const added = notice.added || {};
+        if (typeof added.label !== 'string') return;
+        if (notice.shown) {
+            const intro = notice.guests > 1 ? `Envoyé par ZUKO aux ${notice.guests} invités :` : 'Envoyé par ZUKO à l\'invité :';
+            showBanner({ intro, label: added.label, icon: added.icon, url: added.url });
+            ping();
+        } else {
+            toast(`Nouveau lien de ZUKO dans le menu : « ${added.label} ».`);
+        }
     }
 
     function ping() {
@@ -1645,6 +1739,7 @@
             state.after = Math.max(state.after, s.id);
             if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
             if (s.type === 'push') { try { showPush(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
+            if (s.type === 'action') { try { receiveZukoAction(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
             if (s.type === 'reaction') { if (s.from) showReaction(s.from, s.payload, s.name || 'Quelqu\'un'); continue; }
             if (s.type === 'poll') { try { receivePoll(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
             if (s.type === 'file') { try { receiveFile(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
@@ -1933,7 +2028,8 @@
         input.value = '';
         kick(true);
     });
-    $$('[data-push-action]').forEach((b) => b.addEventListener('click', () => pushAction(Number(b.dataset.pushAction))));
+    if (cfg.isHost) renderActions(cfg.actions || []);
+    $('[data-banner-close]')?.addEventListener('click', () => { $('[data-banner]').hidden = true; });
     $('[data-push-open]').addEventListener('click', () => setTimeout(hidePush, 300));
     $('[data-push-close]').addEventListener('click', hidePush);
     $('[data-push]').addEventListener('keydown', (e) => {

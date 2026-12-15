@@ -105,6 +105,7 @@ un service de Google), seulement pour son propre micro et seulement quand il est
 }
 ```
 
+- Compatible v2 : `language` et `segments[].at|speaker|role|text` gardent leur forme ; les autres champs sont ajoutés.
 - `segments` : phrases finales dans l'ordre où le serveur les a reçues ; `at` en UTC ; une phrase ≤ 500 caractères ;
   total (textes + noms) ≤ 200 000 caractères, au-delà la suite est coupée et `truncated` vaut `true`.
 - `consented` : personnes qui ont accepté (une fois par personne, comme dans `room.ended`) ; `declined` : nombre de
@@ -116,6 +117,39 @@ un service de Google), seulement pour son propre micro et seulement quand il est
   copie dans la file d'envoi est vidée (`segments: []`, `consented: []`, `redacted: true`) dès que ZUKO a répondu
   `200`, et au plus tard après 7 jours (`zukomeet:transcriptions`, chaque heure) même si ZUKO n'a jamais répondu.
 - Salles qui ne sont pas liées à ZUKO : les sous-titres s'affichent, mais rien n'est gardé ni envoyé.
+
+## 8. v3 : ZUKO → Meet : lien proposé pendant la réunion (`POST /api/v1/rooms/{external_ref}/actions`, jeton Bearer)
+
+Pour afficher « Signer le devis » chez le client **pendant** l'appel, sans attendre l'organisateur.
+
+```json
+{"label": "Signer le devis D00012", "url": "https://zuko.fr/devis/12/signer", "icon": "file-signature", "push": true}
+```
+
+Même forme qu'une action v2 (`label` ≤ 40 caractères, `icon` facultatif `[a-z0-9-]`, `push` facultatif, **vrai par
+défaut**). `url` : https seulement, sur l'hôte exact de `ZUKO_URL` (même port, sans identifiants dans l'adresse ;
+majuscules ignorées) ; tout autre domaine, sous-domaine compris, est refusé.
+
+| Réponse | Quand |
+|---|---|
+| `200 {"ok": true, "action": {label, url, icon, push}, "pushed": bool, "present": int, "guests": int}` | Lien enregistré. `pushed: true` = envoyé aux invités présents ; `present` = personnes dans la réunion (organisateurs compris), `guests` = invités parmi elles |
+| `404 {"message": "…", "error": "room_not_found"}` | Aucune salle avec cet `external_ref` |
+| `409 {"message": "…", "error": "no_guest", "present": int, "guests": 0}` | `push: true` mais aucun invité dans la réunion (salle vide, pas commencée, ou seulement l'équipe). **Rien n'est changé** ; ZUKO peut réessayer plus tard |
+| `422 {"message": "…", "errors": {…}}` | Libellé vide ou trop long, `url` en http, hors du domaine de ZUKO, icône invalide |
+| `401` / `429` | Jeton absent ou faux / plus de 20 appels par minute pour la même salle |
+
+Effets :
+
+- Le lien rejoint les `actions` de la salle (même `url` : remplacé et placé en dernier ; au plus 6, les plus anciens
+  partent). Il apparaît tout de suite dans le menu « Dans ZUKO » de l'organisateur et sur son écran de fin
+  (« Et maintenant ? »). Un `POST /api/v1/rooms` ultérieur avec `actions` remplace toute la liste, comme en v2.
+- `push: true` : chaque invité **présent dans la réunion** (pas en salle d'attente, pas ceux qui arrivent après) le
+  voit au prochain échange de son navigateur (1 à 3 secondes ; mesuré 0,8 s en local) : fenêtre « L'organisateur vous
+  propose : Signer le devis D00012 » avec « Ouvrir » (nouvel onglet) et « Plus tard », puis un bandeau qui reste en haut
+  de la réunion. L'organisateur et les co-organisateurs présents voient un bandeau « Envoyé par ZUKO à l'invité : … ».
+  L'organisateur peut le remontrer avec « Montrer aux invités ».
+- `push: false` : seulement ajouté au menu des organisateurs (message « Nouveau lien de ZUKO dans le menu ») ; jamais
+  envoyé aux navigateurs des invités. Accepté même salle vide (`200`, `pushed: false`).
 
 ## Précisions côté Meet
 
@@ -150,8 +184,9 @@ Choix faits par ZUKO Meet là où le contrat laisse une marge. Ils ne changent a
 9. **Nouveaux essais** : 1, 2, 5, 10, 20, 30, 60, 120 et 240 minutes après chaque échec ; après 10 essais, l'évènement
    est abandonné (journalisé) et ne compte plus dans `outbox_pending`. Même `id` et même `X-ZukoMeet-Event-Id` à chaque
    essai.
-10. **`actions` avec `push: true`** : l'organisateur choisit « Montrer aux invités » ; le lien s'affiche chez les
-    personnes présentes à ce moment (pas chez celles qui arrivent après). Les autres liens ne sont jamais envoyés aux
-    navigateurs des invités. `icon` : nom d'icône Font Awesome (« solid ») sans préfixe, ex. `file-invoice`.
+10. **`actions` avec `push: true`** : l'organisateur choisit « Montrer aux invités » (ou ZUKO l'envoie lui-même,
+    section 8) ; le lien s'affiche chez les personnes présentes à ce moment (pas chez celles qui arrivent après). Les
+    autres liens ne sont jamais envoyés aux navigateurs des invités. `icon` : nom d'icône Font Awesome (« solid ») sans
+    préfixe, ex. `file-invoice`.
 11. **`transcript.saved`** : envoyé une fois, juste après `room.ended`, seulement si au moins une phrase a été
     transcrite ; format et règles en section 7.

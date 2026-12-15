@@ -15,11 +15,13 @@ class Signal extends Model
     // reaction : réaction rapide (à tous, une des REACTIONS) ; lower : l'organisateur baisse la main d'un
     // participant (créé par le serveur) ; poll : sondage créé, vote ou clôture (créé par le serveur) ;
     // file : fichier partagé ou retiré (créé par le serveur) ; caption : ligne de sous-titres (à tous, seulement
-    // d'un participant qui a accepté la transcription, quand l'organisateur a activé les sous-titres).
-    public const TYPES = ['description', 'candidate', 'chat', 'mute', 'push', 'reaction', 'lower', 'poll', 'file', 'caption'];
+    // d'un participant qui a accepté la transcription, quand l'organisateur a activé les sous-titres) ;
+    // action : liste des liens de ZUKO mise à jour pendant la réunion (aux organisateurs, créé par le serveur).
+    // Sans expéditeur (from_participant_id nul) : envoyé par ZUKO via l'API, lu par tous les destinataires.
+    public const TYPES = ['description', 'candidate', 'chat', 'mute', 'push', 'reaction', 'lower', 'poll', 'file', 'caption', 'action'];
 
     /** Envoyés seulement par le serveur : refusés quand un navigateur les envoie lui-même. */
-    public const SERVER_ONLY = ['push', 'lower', 'poll', 'file'];
+    public const SERVER_ONLY = ['push', 'lower', 'poll', 'file', 'action'];
 
     /** Réactions possibles (clé envoyée → 👍 👏 ❤️ 😂 🎉). */
     public const REACTIONS = ['thumbs', 'clap', 'heart', 'laugh', 'party'];

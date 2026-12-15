@@ -350,6 +350,12 @@ dans « Réglages » ; chaque personne accepte ou refuse pour elle-même. Pour u
 ZUKO à la fin de la réunion (`transcript.saved`), puis effacé de ZUKO Meet. `zukomeet:transcriptions` (chaque heure,
 par le cron) efface tout ce qui aurait plus de 7 jours.
 
+## 19. Liens proposés par ZUKO pendant l'appel
+
+Rien à régler : la route `POST /api/v1/rooms/{external_ref}/actions` utilise le jeton `ZUKOMEET_API_TOKEN` et
+n'accepte que des liens https sur le domaine de `ZUKO_URL`. Vérifiez donc que `ZUKO_URL` est exactement l'adresse
+publique de ZUKO (ex. `https://zuko.fr`, sans `www` si ZUKO n'en utilise pas) : un lien sur un autre hôte est refusé (422).
+
 ## Mettre à jour plus tard
 
 ```bash

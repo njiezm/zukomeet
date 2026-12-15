@@ -74,6 +74,13 @@
 
     {{-- 3. La réunion. --}}
     <section class="zm-call" data-view="call" hidden>
+        {{-- Lien proposé (invités, après « Plus tard ») ou lien envoyé aux invités (organisateur). --}}
+        <div class="zm-banner" data-banner role="status" hidden>
+            <i class="fa-solid fa-arrow-up-right-from-square" data-banner-icon aria-hidden="true"></i>
+            <span class="zm-banner-text"><span data-banner-intro></span> <strong data-banner-label></strong></span>
+            <a class="btn btn-sm btn-zm" data-banner-open target="_blank" rel="noopener" hidden>Ouvrir</a>
+            <button type="button" class="zm-banner-close" data-banner-close aria-label="Fermer ce bandeau"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
         <div class="zm-stage">
             <div class="zm-grid" data-grid></div>
             <div class="zm-captions" data-captions role="log" aria-live="polite" aria-label="Sous-titres" hidden></div>
@@ -210,13 +217,14 @@
                         @if ($isHost)
                             <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
                         @endif
-                        @if ($actions !== [])
-                            <li><hr class="dropdown-divider"></li>
-                            <li><h6 class="dropdown-header">Dans ZUKO</h6></li>
+                        @if ($isHost)
+                            {{-- Liens de ZUKO : aussi ajoutés pendant la réunion (zukomeet.js, renderActions). --}}
+                            <li data-zuko-head @if ($actions === []) hidden @endif><hr class="dropdown-divider"></li>
+                            <li data-zuko-head @if ($actions === []) hidden @endif><h6 class="dropdown-header">Dans ZUKO</h6></li>
                             @foreach ($actions as $i => $action)
-                                <li><a class="dropdown-item" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2"></i>{{ $action['label'] }}</a></li>
+                                <li data-zuko-item><a class="dropdown-item" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a></li>
                                 @if ($action['push'])
-                                    <li><button class="dropdown-item ps-5 small" type="button" data-push-action="{{ $i }}"><i class="fa-solid fa-share-from-square me-2"></i>Montrer aux invités</button></li>
+                                    <li data-zuko-item><button class="dropdown-item ps-5 small" type="button" data-push-action="{{ $i }}"><i class="fa-solid fa-share-from-square me-2" aria-hidden="true"></i>Montrer aux invités</button></li>
                                 @endif
                             @endforeach
                         @endif
@@ -250,16 +258,14 @@
                 <h2 class="zm-summary-title">Participants</h2>
                 <ul class="zm-summary-people" data-summary-people></ul>
             </div>
-            @if ($actions !== [])
-                <div class="zm-summary zm-summary-next">
-                    <h2 class="zm-summary-title">Et maintenant ?</h2>
-                    <div class="d-flex flex-wrap gap-2 justify-content-center">
-                        @foreach ($actions as $action)
-                            <a class="btn {{ $loop->first ? 'btn-zm' : 'btn-outline-light' }}" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a>
-                        @endforeach
-                    </div>
+            <div class="zm-summary zm-summary-next" data-next @if ($actions === []) hidden @endif>
+                <h2 class="zm-summary-title">Et maintenant ?</h2>
+                <div class="d-flex flex-wrap gap-2 justify-content-center" data-next-list>
+                    @foreach ($actions as $action)
+                        <a class="btn {{ $loop->first ? 'btn-zm' : 'btn-outline-light' }}" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a>
+                    @endforeach
                 </div>
-            @endif
+            </div>
         @endif
         <div class="d-flex gap-2 justify-content-center mt-4">
             <button type="button" class="btn btn-zm" data-rejoin>Revenir dans la réunion</button>
@@ -271,7 +277,7 @@
     <div class="zm-push" data-push role="dialog" aria-modal="true" aria-labelledby="zm-push-label" hidden>
         <div class="zm-push-card">
             <p class="small text-secondary mb-1" data-push-by></p>
-            <h2 class="h4 mb-4" id="zm-push-label"><i class="fa-solid me-2" data-push-icon></i><span data-push-label></span></h2>
+            <h2 class="h4 mb-4" id="zm-push-label"><i class="fa-solid me-2" data-push-icon aria-hidden="true"></i><span data-push-label></span></h2>
             <div class="d-flex gap-2 justify-content-center">
                 <a class="btn btn-zm btn-lg" data-push-open target="_blank" rel="noopener">Ouvrir</a>
                 <button type="button" class="btn btn-outline-secondary btn-lg" data-push-close>Plus tard</button>

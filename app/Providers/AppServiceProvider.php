@@ -30,5 +30,9 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(20)->by('p:'.($request->header('X-Participant') ?: $request->ip())),
             Limit::perMinute(60)->by('ip:'.$request->ip()),
         ]);
+
+        // Liens proposés par ZUKO pendant une réunion : 20 par minute et par salle.
+        RateLimiter::for('zuko-actions', fn (Request $request) => Limit::perMinute(20)
+            ->by('ref:'.$request->route('ref')));
     }
 }

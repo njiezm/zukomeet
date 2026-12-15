@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\PollController;
 use App\Http\Controllers\Api\RoomFileController;
 use App\Http\Controllers\Api\RoomSyncController;
+use App\Http\Controllers\Api\ZukoRoomActionController;
 use App\Http\Controllers\Api\ZukoRoomController;
 use Illuminate\Support\Facades\Route;
 
@@ -32,5 +33,7 @@ Route::middleware('throttle:meet-files')->post('salle/{room}/fichiers', [RoomFil
 Route::middleware(['zuko.api', 'throttle:120,1'])->prefix('v1')->group(function () {
     Route::post('rooms', [ZukoRoomController::class, 'store']);
     Route::get('rooms/{room}', [ZukoRoomController::class, 'show']);
+    // Lien proposé pendant la réunion (« Signer le devis ») : salle désignée par sa référence ZUKO.
+    Route::post('rooms/{ref}/actions', ZukoRoomActionController::class)->where('ref', '[A-Za-z0-9][A-Za-z0-9._:-]{0,63}')->middleware('throttle:zuko-actions');
     Route::get('health', HealthController::class);
 });

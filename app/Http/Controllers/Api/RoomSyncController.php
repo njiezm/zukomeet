@@ -96,7 +96,7 @@ class RoomSyncController extends Controller
         if ($me->status === Participant::ADMITTED) {
             $signals = $room->signals()
                 ->where('id', '>', (int) ($data['after'] ?? 0))
-                ->where('from_participant_id', '!=', $me->id)
+                ->where(fn ($q) => $q->whereNull('from_participant_id')->orWhere('from_participant_id', '!=', $me->id))
                 ->where(fn ($q) => $q->where('to_participant_id', $me->id)->orWhereNull('to_participant_id'))
                 ->orderBy('id')->limit(self::MAX_SIGNALS_OUT)
                 ->get(['id', 'from_participant_id', 'type', 'payload', 'created_at']);
