@@ -9,7 +9,9 @@ use App\Models\Room;
 use App\Models\Signal;
 use App\Services\MeetingLifecycle;
 use App\Services\MeetingNotes;
+use App\Services\MeetingRecording;
 use App\Services\MeetingTranscript;
+use App\Services\Whiteboard;
 use App\Services\ZukoEvents;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -80,8 +82,9 @@ class RoomSyncController extends Controller
         $byPublic = $all->keyBy('public_id');
         $byId = $all->keyBy('id');
 
+        $board = app(Whiteboard::class);
         if ($me->status === Participant::ADMITTED) {
-            $this->store($room, $me, $data['signals'] ?? [], $byPublic);
+            $this->store($room, $me, $data['signals'] ?? [], $byPublic, $board);
         }
 
         // Qui attend en salle d'attente ne voit pas encore qui est dans la réunion.
@@ -120,6 +123,10 @@ class RoomSyncController extends Controller
             'lobby' => $room->hasLobby(),
             'captions' => (bool) $room->captions_enabled,
             'locked' => (bool) $room->locked,
+            // Enregistrement en cours ({by, participant, since}) : bandeau chez tous, nouveaux arrivants compris.
+            'recording' => $me->status === Participant::ADMITTED ? app(MeetingRecording::class)->state($room, $all) : null,
+            // Traits du tableau blanc refusés pendant cet échange (tableau plein, trop rapide…), sinon null.
+            'board' => $board->report(),
         ]);
     }
 
@@ -308,6 +315,8 @@ class RoomSyncController extends Controller
             $me->forceFill(['status' => Participant::LEFT, 'left_at' => $me->left_at ?? now()])->save();
         }
         $this->lifecycle->left($me->setRelation('room', $room));
+        // Départ (ou onglet fermé) de la personne qui enregistrait : le bandeau disparaît chez tous.
+        app(MeetingRecording::class)->stop($room, $me);
 
         // « Quitter » du dernier présent : la réunion est finie tout de suite (sinon, le planificateur
         // la termine après 2 minutes sans personne, ce qui laisse le temps de recharger la page).
@@ -325,7 +334,7 @@ class RoomSyncController extends Controller
     }
 
     /** @param  \Illuminate\Support\Collection<string, Participant>  $byPublic */
-    private function store(Room $room, Participant $me, array $signals, $byPublic): void
+    private function store(Room $room, Participant $me, array $signals, $byPublic, Whiteboard $board): void
     {
         $rows = [];
         $now = now();
@@ -353,6 +362,15 @@ class RoomSyncController extends Controller
             if ($type === 'reaction') {
                 if (in_array($signal['payload'], Signal::REACTIONS, true) && ++$reactions <= Signal::MAX_REACTIONS_PER_SYNC) {
                     $rows[] = ['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => null, 'type' => 'reaction', 'payload' => $signal['payload'], 'created_at' => $now];
+                }
+
+                continue;
+            }
+            // Tableau blanc : vérifié, gardé pour les nouveaux arrivants, rediffusé sous la forme refaite par le serveur.
+            if ($type === 'board') {
+                $payload = $board->accept($room, $me, (string) $signal['payload']);
+                if ($payload !== null) {
+                    $rows[] = ['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => null, 'type' => 'board', 'payload' => $payload, 'created_at' => $now];
                 }
 
                 continue;

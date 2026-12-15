@@ -1,9 +1,11 @@
 <?php
 
+use App\Http\Controllers\Api\BoardController;
 use App\Http\Controllers\Api\CaptionsController;
 use App\Http\Controllers\Api\FeedbackController;
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\PollController;
+use App\Http\Controllers\Api\RecordingController;
 use App\Http\Controllers\Api\RoomFileController;
 use App\Http\Controllers\Api\RoomSyncController;
 use App\Http\Controllers\Api\ZukoRoomActionController;
@@ -29,6 +31,9 @@ Route::middleware('throttle:meet-actions')->prefix('salle/{room}')->group(functi
     Route::get('fichiers', [RoomFileController::class, 'index']);
     Route::get('fichiers/{file}', [RoomFileController::class, 'show'])->whereUuid('file');
     Route::delete('fichiers/{file}', [RoomFileController::class, 'destroy'])->whereUuid('file');
+    // Tableau blanc (dessin actuel) et état de l'enregistrement de la réunion.
+    Route::get('tableau', BoardController::class);
+    Route::post('enregistrement', RecordingController::class);
 });
 Route::middleware('throttle:meet-files')->post('salle/{room}/fichiers', [RoomFileController::class, 'store']);
 

@@ -14,7 +14,7 @@ class Room extends Model
 
     protected function casts(): array
     {
-        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime', 'session_started_at' => 'datetime', 'cohost_zuko_user_ids' => 'array', 'actions' => 'array', 'notes_updated_at' => 'datetime', 'captions_enabled' => 'boolean', 'ends_at' => 'datetime', 'branding' => 'array', 'context' => 'array', 'feedback' => 'boolean', 'locked' => 'boolean'];
+        return ['lobby' => 'boolean', 'starts_at' => 'datetime', 'last_activity_at' => 'datetime', 'session_started_at' => 'datetime', 'cohost_zuko_user_ids' => 'array', 'actions' => 'array', 'notes_updated_at' => 'datetime', 'captions_enabled' => 'boolean', 'ends_at' => 'datetime', 'branding' => 'array', 'context' => 'array', 'feedback' => 'boolean', 'locked' => 'boolean', 'recording_started_at' => 'datetime'];
     }
 
     /**

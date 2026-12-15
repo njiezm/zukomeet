@@ -335,3 +335,56 @@
     .zm-reaction { animation: none; transform: translateX(-50%); }
     * { transition: none !important; }
 }
+
+/* ---------- Tableau blanc (zukomeet-tableau.js) ---------- */
+.zm-board { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.zm-board[hidden] { display: none; }
+.zm-board-tools { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 8px; border-radius: 12px; background: var(--zm-surface); min-width: 0; }
+.zm-board-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.zm-board-group + .zm-board-group { padding-left: 10px; border-left: 1px solid #33465f; }
+.zm-board-btn { width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #fff; display: inline-grid; place-items: center; font-size: 1rem; flex-shrink: 0; }
+.zm-board-btn:hover { background: var(--zm-surface-2); }
+.zm-board-btn:focus-visible { outline: 3px solid var(--zm-yellow); outline-offset: 1px; }
+.zm-board-btn[aria-pressed="true"] { background: var(--zm-yellow); color: var(--zm-navy); }
+.zm-board-btn:disabled { opacity: .4; }
+.zm-board-swatch::before { content: ''; width: 22px; height: 22px; border-radius: 50%; background: var(--zm-swatch); box-shadow: 0 0 0 2px rgba(255, 255, 255, .85); }
+.zm-board-swatch[aria-pressed="true"] { background: var(--zm-surface-2); box-shadow: inset 0 0 0 2px var(--zm-yellow); }
+.zm-board-size span { width: var(--zm-dot); height: var(--zm-dot); border-radius: 50%; background: currentColor; }
+.zm-board-close { margin-left: auto; }
+.zm-board-area { flex: 1; min-height: 0; min-width: 0; display: grid; place-items: center; overflow: hidden; }
+/* Le tableau seul ne fait pas défiler la page quand on dessine au doigt ou au stylet. */
+.zm-board-canvas { display: block; background: #fff; border-radius: 10px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; box-shadow: 0 6px 20px rgba(0, 0, 0, .3); }
+.zm-board-canvas[data-tool="text"] { cursor: text; }
+.zm-board-status { margin: 0; min-height: 1.2em; font-size: .85rem; color: #c9d4e3; text-align: center; }
+.zm-board-status:empty { display: none; }
+.zm-board-text-card { text-align: left; }
+/* Tableau ouvert : les vidéos passent en colonne à droite (ordinateur). */
+.zm-stage.has-board .zm-grid { flex: 0 0 200px; display: flex !important; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; align-content: start; }
+.zm-stage.has-board .zm-grid .zm-tile { flex: 0 0 auto; width: 100% !important; height: auto !important; max-height: none !important; aspect-ratio: 16 / 9; grid-column: auto !important; grid-row: auto !important; }
+@media (max-width: 760px) {
+    .zm-board { gap: 6px; }
+    .zm-board-tools { gap: 4px 6px; padding: 4px; }
+    .zm-board-group + .zm-board-group { padding-left: 6px; }
+    .zm-board-btn { width: 38px; height: 38px; }
+    .zm-board-close { margin-left: 0; }
+    /* Téléphone : le tableau prend toute la place ; les vidéos restent lues (son compris) mais invisibles. */
+    .zm-stage.has-board .zm-grid { position: absolute; width: 1px; height: 1px; flex: none; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; }
+}
+@media (max-width: 380px) {
+    .zm-board-group + .zm-board-group { padding-left: 0; border-left: 0; }
+    .zm-board-btn { width: 36px; height: 36px; }
+}
+
+/* ---------- Enregistrement (zukomeet-enregistrement.js) ---------- */
+.zm-rec-banner { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin: 12px 12px 0; padding: .5rem .75rem .5rem 1rem; border-radius: 12px; background: #b3261e; color: #fff; font-weight: 700; min-width: 0; }
+.zm-rec-banner[hidden] { display: none; }
+.zm-rec-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.zm-rec-meta { font-variant-numeric: tabular-nums; font-weight: 600; opacity: .9; }
+.zm-rec-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #fff; flex-shrink: 0; animation: zm-blink 1.2s infinite; }
+.zm-rec-notice .zm-rec-dot { background: currentColor; vertical-align: -1px; }
+@media (max-width: 760px) {
+    .zm-rec-banner { margin: 8px 8px 0; padding: .4rem .6rem; font-size: .9rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .zm-rec-dot { animation: none; }
+}

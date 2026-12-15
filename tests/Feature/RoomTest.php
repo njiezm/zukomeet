@@ -56,9 +56,9 @@ class RoomTest extends TestCase
             ->assertSee('"hostName":"Awa Diop"', false)
             ->assertSee('"startsAt":"2026-12-20T', false);
 
-        // Plus aucune fenêtre du navigateur dans le script de la salle : modales et toasts seulement.
-        foreach (['js/zukomeet.js', 'js/zukomeet-orga.js'] as $file) {
-            $script = file_get_contents(public_path($file));
+        // Plus aucune fenêtre du navigateur dans les scripts de la salle : modales et toasts seulement.
+        foreach (['zukomeet.js', 'zukomeet-orga.js', 'zukomeet-tableau.js', 'zukomeet-enregistrement.js'] as $file) {
+            $script = file_get_contents(public_path('js/'.$file));
             $this->assertDoesNotMatchRegularExpression('/(?<![\w.])(alert|confirm|prompt)\s*\(/', $script, $file);
         }
     }

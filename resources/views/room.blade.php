@@ -219,6 +219,11 @@
                         <li><button class="dropdown-item" type="button" data-invite-open><i class="fa-solid fa-envelope-open-text me-2" aria-hidden="true"></i>Message d'invitation</button></li>
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
+                        {{-- Tableau blanc (zukomeet-tableau.js) et enregistrement, organisateurs sur ordinateur (zukomeet-enregistrement.js). --}}
+                        <li><button class="dropdown-item" type="button" data-board-open aria-pressed="false"><i class="fa-solid fa-chalkboard me-2" aria-hidden="true"></i><span data-board-label>Tableau blanc</span></button></li>
+                        @if ($isHost)
+                            <li data-record-item hidden><button class="dropdown-item" type="button" data-record-open aria-pressed="false"><i class="fa-solid fa-circle-dot me-2 text-danger" aria-hidden="true"></i><span data-record-label>Enregistrer la réunion</span></button></li>
+                        @endif
                         <li><button class="dropdown-item" type="button" data-blur aria-pressed="false"><i class="fa-solid fa-user-large me-2" aria-hidden="true"></i><span data-blur-label>Flouter l'arrière-plan</span></button></li>
                         @if (config('zukomeet.files.enabled'))
                             <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="files"><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Fichiers</button></li>
@@ -405,4 +410,6 @@
 <script src="{{ asset('js/zukomeet-effects.js') }}?v={{ @filemtime(public_path('js/zukomeet-effects.js')) }}" data-base="{{ asset('vendor/mediapipe') }}/"></script>
 <script src="{{ asset('js/zukomeet.js') }}?v={{ @filemtime(public_path('js/zukomeet.js')) }}"></script>
 <script src="{{ asset('js/zukomeet-orga.js') }}?v={{ @filemtime(public_path('js/zukomeet-orga.js')) }}"></script>
+<script src="{{ asset('js/zukomeet-tableau.js') }}?v={{ @filemtime(public_path('js/zukomeet-tableau.js')) }}"></script>
+<script src="{{ asset('js/zukomeet-enregistrement.js') }}?v={{ @filemtime(public_path('js/zukomeet-enregistrement.js')) }}"></script>
 @endpush

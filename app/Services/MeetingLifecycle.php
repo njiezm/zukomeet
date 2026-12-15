@@ -70,6 +70,9 @@ class MeetingLifecycle
         // Ce qui ne sert que pendant la réunion : sondages et fichiers partagés.
         $room->polls()->delete();
         app(RoomFiles::class)->purgeRoom($room);
+        // Tableau blanc effacé ; un enregistrement encore affiché est remis à zéro.
+        app(Whiteboard::class)->clearRoom($room);
+        app(MeetingRecording::class)->stop($room);
 
         return $summary;
     }
