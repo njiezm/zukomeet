@@ -14,7 +14,7 @@ class AuthController extends Controller
     /**
      * Connexion unique depuis ZUKO : lien signé (clé partagée ZUKOMEET_SHARED_KEY),
      * valable deux minutes et une seule fois. Paramètres : uid, name, email, et
-     * facultativement room (code de la salle à ouvrir).
+     * facultativement room (code de la salle à ouvrir, ou « p/{slug} »).
      */
     public function fromZuko(Request $request, SignedLink $links): RedirectResponse
     {
@@ -29,9 +29,10 @@ class AuthController extends Controller
 
         ZukoUser::put($request, $uid, $name, isset($link['email']) ? (string) $link['email'] : null);
 
-        $code = Str::lower((string) ($link['room'] ?? ''));
-        if (Room::looksLikeCode($code) && Room::query()->where('code', $code)->exists()) {
-            return redirect()->route('rooms.show', $code);
+        // room : code de la salle, ou « p/{slug} » pour une salle personnelle.
+        $room = Room::findByReference((string) ($link['room'] ?? ''));
+        if ($room !== null) {
+            return redirect()->to($room->url());
         }
 
         return redirect()->route('home');

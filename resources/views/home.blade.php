@@ -42,6 +42,8 @@
                 </form>
             </div>
 
+            <p class="small mt-4 mb-0"><a href="{{ route('test') }}"><i class="fa-solid fa-stethoscope me-1"></i>Tester ma caméra, mon micro et ma connexion</a></p>
+
             @unless ($user)
                 <p class="text-secondary small mt-4 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Pour organiser une réunion, ouvrez ZUKO Meet depuis votre espace <a href="{{ config('zukomeet.zuko.url') }}">ZUKO</a>. Pour rejoindre, il suffit du lien reçu.</p>
             @endunless

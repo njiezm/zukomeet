@@ -24,7 +24,8 @@
             <form class="zm-prejoin-form" data-join-form novalidate>
                 <h1 class="h3 mb-1">{{ $room->label() }}</h1>
                 <p class="text-white-50 mb-4">
-                    @if ($isHost) Vous organisez cette réunion.
+                    @if ($role === 'host') Vous organisez cette réunion.
+                    @elseif ($role === 'cohost') Vous co-organisez cette réunion.
                     @elseif ($room->host_name) Organisée par {{ $room->host_name }}.
                     @endif
                     <span data-present-hint></span>
@@ -49,9 +50,10 @@
                 <div class="alert alert-danger small" data-join-error hidden></div>
 
                 <button class="btn btn-zm btn-lg w-100" data-join-button>
-                    <i class="fa-solid fa-right-to-bracket me-2"></i>{{ $room->lobby && ! $isHost ? 'Demander à participer' : 'Participer' }}
+                    <i class="fa-solid fa-right-to-bracket me-2"></i>{{ $room->hasLobby() && ! $isHost ? 'Demander à participer' : 'Participer' }}
                 </button>
                 <p class="small text-white-50 mt-3 mb-0"><i class="fa-solid fa-lock me-1"></i>L'image et le son passent directement entre les participants, chiffrés.</p>
+                <p class="small mt-2 mb-0"><a class="link-light" href="{{ route('test', ['salle' => $room->code]) }}"><i class="fa-solid fa-stethoscope me-1"></i>Tester mon matériel</a></p>
             </form>
         </div>
     </section>
@@ -76,13 +78,22 @@
                 <div class="zm-panel-body" data-panel-body="people">
                     <div data-waiting-list></div>
                     <ul class="zm-people" data-people></ul>
-                    @if ($isHost)
+                    @if ($isHost && $room->isPersonal())
+                        <p class="small text-white-50 mt-3 mb-0"><i class="fa-solid fa-shield-halved me-1"></i>Salle personnelle : la salle d'attente reste toujours active, car son lien peut circuler. Votre équipe entre sans attendre.</p>
+                    @elseif ($isHost)
                         <div class="form-check form-switch mt-3 small">
                             <input class="form-check-input" type="checkbox" role="switch" id="zm-lobby" data-lobby-switch @checked($room->lobby)>
                             <label class="form-check-label" for="zm-lobby">Salle d'attente : je fais entrer chaque invité</label>
                         </div>
                     @endif
                 </div>
+                @if ($isHost)
+                    <div class="zm-panel-body zm-notes" data-panel-body="notes">
+                        <label for="zm-notes" class="small text-white-50 mb-2">Visibles par vous et votre équipe seulement. Envoyées dans ZUKO à la fin.</label>
+                        <textarea id="zm-notes" class="form-control" data-notes maxlength="20000" placeholder="Points abordés, décisions, suites à donner…"></textarea>
+                        <p class="small text-white-50 mt-2 mb-0" data-notes-status aria-live="polite"></p>
+                    </div>
+                @endif
                 <div class="zm-panel-body zm-chat" data-panel-body="chat">
                     <ol class="zm-messages" data-messages aria-live="polite"></ol>
                     <form class="zm-chat-form" data-chat-form>
@@ -110,27 +121,73 @@
                         <li><button class="dropdown-item" type="button" data-share-link hidden><i class="fa-solid fa-share-nodes me-2"></i>Partager le lien</button></li>
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
+                        @if ($isHost)
+                            <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
+                        @endif
+                        @if ($actions !== [])
+                            <li><hr class="dropdown-divider"></li>
+                            <li><h6 class="dropdown-header">Dans ZUKO</h6></li>
+                            @foreach ($actions as $i => $action)
+                                <li><a class="dropdown-item" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2"></i>{{ $action['label'] }}</a></li>
+                                @if ($action['push'])
+                                    <li><button class="dropdown-item ps-5 small" type="button" data-push-action="{{ $i }}"><i class="fa-solid fa-share-from-square me-2"></i>Montrer aux invités</button></li>
+                                @endif
+                            @endforeach
+                        @endif
                     </ul>
                 </div>
                 <button type="button" class="zm-round zm-hangup" data-leave title="Quitter la réunion"><i class="fa-solid fa-phone-slash"></i></button>
             </div>
             <div class="zm-toolbar-side">
                 <button type="button" class="zm-flat" data-open-panel="people" title="Participants"><i class="fa-solid fa-user-group"></i><span class="zm-badge" data-people-count>1</span><span class="zm-badge zm-badge-alert" data-waiting-count hidden></span></button>
+                @if ($isHost)
+                    <button type="button" class="zm-flat" data-open-panel="notes" title="Notes"><i class="fa-solid fa-pen-to-square"></i><span class="visually-hidden">Notes</span></button>
+                @endif
                 <button type="button" class="zm-flat" data-open-panel="chat" title="Messages"><i class="fa-solid fa-message"></i><span class="zm-badge zm-badge-alert" data-unread hidden></span></button>
             </div>
         </footer>
     </section>
 
-    {{-- 4. Fin. --}}
+    {{-- 4. Fin : merci pour les invités ; résumé et suites à donner pour l'organisateur. --}}
     <section class="zm-center" data-view="ended" hidden>
-        <i class="fa-solid fa-circle-check fa-3x text-warning mb-4"></i>
-        <h1 class="h4" data-ended-title>Vous avez quitté la réunion</h1>
+        <i class="fa-solid fa-circle-check fa-3x text-warning mb-4" aria-hidden="true"></i>
+        <h1 class="h4" data-ended-title tabindex="-1">Vous avez quitté la réunion</h1>
         <p class="text-white-50" data-ended-text></p>
-        <div class="d-flex gap-2 justify-content-center mt-2">
+        @if ($isHost)
+            <div class="zm-summary" data-summary hidden>
+                <p class="zm-summary-duration mb-3"><i class="fa-solid fa-clock me-2" aria-hidden="true"></i><span data-summary-duration></span></p>
+                <h2 class="zm-summary-title">Participants</h2>
+                <ul class="zm-summary-people" data-summary-people></ul>
+            </div>
+            @if ($actions !== [])
+                <div class="zm-summary zm-summary-next">
+                    <h2 class="zm-summary-title">Et maintenant ?</h2>
+                    <div class="d-flex flex-wrap gap-2 justify-content-center">
+                        @foreach ($actions as $action)
+                            <a class="btn {{ $loop->first ? 'btn-zm' : 'btn-outline-light' }}" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
+        @endif
+        <div class="d-flex gap-2 justify-content-center mt-4">
             <button type="button" class="btn btn-zm" data-rejoin>Revenir dans la réunion</button>
             <a class="btn btn-outline-light" href="{{ route('home') }}">Accueil</a>
         </div>
     </section>
+
+    {{-- Lien montré en grand par l'organisateur (« Signer le devis »…). --}}
+    <div class="zm-push" data-push role="dialog" aria-modal="true" aria-labelledby="zm-push-label" hidden>
+        <div class="zm-push-card">
+            <p class="small text-secondary mb-1" data-push-by></p>
+            <h2 class="h4 mb-4" id="zm-push-label"><i class="fa-solid me-2" data-push-icon></i><span data-push-label></span></h2>
+            <div class="d-flex gap-2 justify-content-center">
+                <a class="btn btn-zm btn-lg" data-push-open target="_blank" rel="noopener">Ouvrir</a>
+                <button type="button" class="btn btn-outline-secondary btn-lg" data-push-close>Plus tard</button>
+            </div>
+            <p class="small text-secondary mt-3 mb-0">S'ouvre dans un nouvel onglet : la réunion continue ici.</p>
+        </div>
+    </div>
 
     <div class="zm-toast" data-toast role="status" aria-live="polite" hidden></div>
 </div>

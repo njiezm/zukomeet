@@ -1,7 +1,12 @@
 <?php
 
+use App\Models\OutboxEvent;
 use App\Models\Room;
 use App\Models\Signal;
+use App\Services\Backup\DatabaseBackup;
+use App\Services\Health\Heartbeat;
+use App\Services\MeetingLifecycle;
+use App\Services\ZukoEvents;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
@@ -16,7 +21,73 @@ Artisan::command('zukomeet:nettoyer', function () {
     $rooms = Room::query()->where('last_activity_at', '<', now()->subDays((int) config('zukomeet.room_idle_days')))
         ->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '<', now()))
         ->delete();
+    // Évènements remis (ou abandonnés) depuis plus de 30 jours.
+    OutboxEvent::query()->where(fn ($q) => $q->whereNotNull('sent_at')->orWhereNotNull('failed_at'))
+        ->where('updated_at', '<', now()->subDays(30))->delete();
     $this->info("{$signals} message(s) de mise en relation et {$rooms} salle(s) inactive(s) supprimés.");
 })->purpose('Supprimer les salles inactives et les vieux messages de mise en relation');
 
+Artisan::command('zukomeet:battement', function (Heartbeat $heartbeat) {
+    $heartbeat->beat(Heartbeat::SCHEDULER);
+})->purpose('Noter le passage du planificateur (lu par la santé, /api/v1/health)');
+
+Artisan::command('zukomeet:sauvegarder', function (DatabaseBackup $backup) {
+    try {
+        $manifest = $backup->run();
+    } catch (\Throwable $e) {
+        $this->error('Sauvegarde en échec : '.$e->getMessage());
+
+        return 1;
+    }
+    $this->info("Sauvegarde faite : {$backup->directory()}/{$manifest['file']} (".number_format($manifest['bytes'] / 1024, 1, ',', ' ').' Ko).');
+    if ($manifest['pruned'] > 0) {
+        $this->line("{$manifest['pruned']} ancien(s) fichier(s) supprimé(s).");
+    }
+
+    return 0;
+})->purpose('Sauvegarder la base (pg_dump, compressé, chiffré avec APP_KEY)');
+
+Artisan::command('zukomeet:restaurer {fichier? : sauvegarde .dump.gz.enc (la plus récente par défaut)} {--sortie= : fichier .dump à écrire}', function (DatabaseBackup $backup) {
+    $source = $this->argument('fichier');
+    if ($source === null) {
+        $source = $backup->list()->first()['file'] ?? null;
+        if ($source === null) {
+            $this->error('Aucune sauvegarde dans '.$backup->directory().'.');
+
+            return 1;
+        }
+    } elseif (! is_file($source) && is_file($backup->directory().'/'.$source)) {
+        $source = $backup->directory().'/'.$source;
+    }
+    $target = $this->option('sortie') ?: substr($source, 0, -strlen(DatabaseBackup::EXTENSION)).'.dump';
+
+    try {
+        $result = $backup->restore($source, $target);
+    } catch (\Throwable $e) {
+        $this->error($e->getMessage());
+
+        return 1;
+    }
+    $this->info("Sauvegarde relue et vérifiée".($result['checked'] ? ' (empreinte du manifeste)' : '')." : {$result['file']}");
+    $this->line('Contenu : pg_restore --list '.$result['file'].' | head');
+    $this->line('Restaurer dans une base vide (jamais directement en production) :');
+    $this->line('  PGPASSWORD=… pg_restore --host=localhost --username=<utilisateur> --dbname=<base_vide> --no-owner --no-privileges --exit-on-error '.$result['file']);
+    $this->line('Puis supprimer ce fichier en clair une fois fini.');
+
+    return 0;
+})->purpose('Déchiffrer une sauvegarde en fichier .dump pour pg_restore, après vérification');
+
+Artisan::command('zukomeet:evenements', function (MeetingLifecycle $lifecycle, ZukoEvents $events) {
+    $watch = $lifecycle->watch();
+    $retry = $events->retryDue();
+    if (array_sum($watch) + array_sum($retry) > 0) {
+        $this->info("{$watch['left']} départ(s) constaté(s), {$watch['ended']} réunion(s) terminée(s), {$retry['sent']} évènement(s) renvoyé(s), {$retry['failed']} en échec.");
+    }
+})->purpose('Constater départs et fins de réunion, renvoyer à ZUKO les évènements en attente');
+
+// Le cron est obligatoire : battement, évènements vers ZUKO, fin des réunions, sauvegarde.
+Schedule::command('zukomeet:battement')->everyMinute();
+Schedule::command('zukomeet:evenements')->everyMinute()->withoutOverlapping(5);
 Schedule::command('zukomeet:nettoyer')->daily();
+Schedule::command('zukomeet:sauvegarder')->dailyAt((string) config('zukomeet.backup.time'))
+    ->timezone((string) config('zukomeet.backup.timezone'))->withoutOverlapping(60);

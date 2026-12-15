@@ -13,13 +13,16 @@ class Participant extends Model
     public const REFUSED = 'refused';
     public const LEFT = 'left';
 
-    protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at'];
+    // Réunion terminée pour tous par l'organisateur.
+    public const ENDED = 'ended';
+
+    protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at', 'zuko_user_id', 'left_event_at'];
 
     protected $hidden = ['token_hash'];
 
     protected function casts(): array
     {
-        return ['audio_only' => 'boolean', 'media' => 'array', 'last_seen_at' => 'datetime', 'admitted_at' => 'datetime', 'left_at' => 'datetime'];
+        return ['audio_only' => 'boolean', 'media' => 'array', 'last_seen_at' => 'datetime', 'admitted_at' => 'datetime', 'left_at' => 'datetime', 'left_event_at' => 'datetime'];
     }
 
     public function room(): BelongsTo
@@ -27,17 +30,22 @@ class Participant extends Model
         return $this->belongsTo(Room::class);
     }
 
-    /** @return array{0: self, 1: string} le participant et son jeton secret (montré une seule fois) */
-    public static function enter(Room $room, string $name, bool $host, bool $audioOnly): array
+    /**
+     * @param  bool|string|null  $role  « host », « cohost », null ou « guest » (true : « host »)
+     * @return array{0: self, 1: string} le participant et son jeton secret (montré une seule fois)
+     */
+    public static function enter(Room $room, string $name, bool|string|null $role, bool $audioOnly): array
     {
+        $role = $role === true ? 'host' : (in_array($role, ['host', 'cohost'], true) ? $role : 'guest');
         $token = Str::random(48);
-        $waiting = ! $host && $room->lobby;
+        // Organisateur et co-organisateurs entrent sans attendre ; les invités attendent si la salle d'attente est active.
+        $waiting = $role === 'guest' && $room->hasLobby();
         $participant = static::query()->create([
             'room_id' => $room->id,
             'public_id' => (string) Str::uuid(),
             'token_hash' => hash('sha256', $token),
             'name' => $name,
-            'role' => $host ? 'host' : 'guest',
+            'role' => $role,
             'status' => $waiting ? self::WAITING : self::ADMITTED,
             'audio_only' => $audioOnly,
             'last_seen_at' => now(),
@@ -47,9 +55,10 @@ class Participant extends Model
         return [$participant, $token];
     }
 
-    public function isHost(): bool
+    /** Organisateur ou co-organisateur : faire entrer, refuser, retirer, couper un micro, notes. */
+    public function isOrganizer(): bool
     {
-        return $this->role === 'host';
+        return in_array($this->role, ['host', 'cohost'], true);
     }
 
     public function isPresent(): bool
@@ -69,6 +78,17 @@ class Participant extends Model
             'screen' => (bool) ($media['screen'] ?? false),
             'hand' => (bool) ($media['hand'] ?? false),
         ];
+    }
+
+    /** Temps passé dans la réunion depuis l'entrée (0 pour qui est resté en salle d'attente). */
+    public function secondsInMeeting(): int
+    {
+        if ($this->admitted_at === null) {
+            return 0;
+        }
+        $end = $this->left_at ?? $this->last_seen_at ?? now();
+
+        return max(0, (int) $this->admitted_at->diffInSeconds($end, false));
     }
 
     /** Ce que les autres navigateurs voient de ce participant. */

@@ -28,6 +28,11 @@
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="ZUKO_URL" value="https://zuko.fr"/>
+        <env name="ZUKOMEET_TURN_METERED_DOMAIN" value=""/>
+        <env name="ZUKOMEET_TURN_METERED_API_KEY" value=""/>
+        <env name="ZUKOMEET_TURN_URLS" value=""/>
+        <env name="ZUKOMEET_BACKUP_PATH" value=""/>
         <env name="ZUKOMEET_SHARED_KEY" value="test-shared-key-0123456789abcdef0123456789"/>
         <env name="ZUKOMEET_API_TOKEN" value="test-api-token-0123456789abcdef0123456789"/>
         <env name="SESSION_DRIVER" value="array"/>

@@ -60,6 +60,22 @@
 .zm-ill-accent { outline: 3px solid var(--zm-yellow); }
 .zm-rooms .list-group-item { padding: .85rem 1rem; }
 
+/* ---------- Tester mon matériel ---------- */
+.zm-check { padding-top: 2vh; padding-bottom: 3rem; max-width: 1080px; }
+.zm-check-card { background: #fff; border: 1px solid #e3e9f1; border-radius: 16px; padding: 1.25rem; height: 100%; }
+.zm-check-card h2 { display: flex; align-items: center; gap: .55rem; color: var(--zm-navy); font-weight: 800; }
+.zm-check-state { display: inline-flex; width: 1.25rem; justify-content: center; }
+.zm-check-text { margin: .85rem 0 0; color: #34445a; }
+.zm-check-card[data-level="bad"] .zm-check-text, .zm-check-list [data-level="bad"] { color: #a1261b; }
+.zm-check-video { position: relative; aspect-ratio: 16 / 9; background: var(--zm-ink); border-radius: 12px; overflow: hidden; }
+.zm-check-video video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.zm-check-video-off { position: absolute; inset: 0; display: grid; place-items: center; color: #8aa0bf; font-size: 2.4rem; }
+.zm-check-video-off[hidden] { display: none; }
+.zm-meter { height: 12px; border-radius: 6px; background: #e6ebf2; overflow: hidden; }
+.zm-meter span { display: block; height: 100%; background: #1f9d55; transform-origin: left; transform: scaleX(0); transition: transform .1s linear; }
+.zm-check-list { list-style: none; padding: 0; margin: 0; }
+.zm-check-list li { display: flex; gap: .55rem; align-items: baseline; padding: .35rem 0; }
+
 /* ---------- Salle ---------- */
 .zm-room { background: var(--zm-ink); color: #e8eef7; min-height: 100vh; min-height: 100dvh; overflow: hidden; }
 #zm-app { min-height: 100vh; min-height: 100dvh; }
@@ -155,6 +171,10 @@
 .zm-chat-form { display: flex; gap: .5rem; padding: .8rem 1rem; border-top: 1px solid #e6ebf2; }
 .zm-chat-form .form-control { background: #fff !important; color: #1b2738 !important; border-color: #c5cfdc !important; }
 
+.zm-notes { display: flex; flex-direction: column; }
+.zm-notes[hidden] { display: none; }
+.zm-notes textarea { flex: 1; min-height: 240px; resize: none; background: #fffdf3 !important; color: #1b2738 !important; border-color: #c5cfdc !important; line-height: 1.5; }
+
 /* Barre du bas */
 .zm-toolbar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 1rem; padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); }
 .zm-toolbar-info { align-items: center; color: #c9d4e3; min-width: 0; }
@@ -167,6 +187,26 @@
 
 .zm-toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); max-width: min(92vw, 560px); padding: .7rem 1rem; border-radius: 10px; background: #fff; color: #1b2738; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); z-index: 1080; display: flex; align-items: center; }
 .zm-toast[hidden] { display: none; }
+
+/* Écran de fin : le titre reçoit le focus (lecteurs d'écran), sans cadre visible. */
+[data-ended-title]:focus { outline: none; }
+
+/* Écran de fin de l'organisateur */
+.zm-summary { width: min(100%, 460px); margin-top: 1.25rem; padding: 1.1rem 1.25rem; border-radius: 14px; background: var(--zm-surface); text-align: left; }
+.zm-summary[hidden] { display: none; }
+.zm-summary-next { text-align: center; }
+.zm-summary-duration { font-size: 1.15rem; font-weight: 700; color: #fff; }
+.zm-summary-title { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 800; color: #9fb0c7; margin-bottom: .6rem; }
+.zm-summary-people { list-style: none; padding: 0; margin: 0; }
+.zm-summary-people li { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; border-top: 1px solid #2a3c57; }
+.zm-summary-people li:first-child { border-top: 0; }
+.zm-summary-people small { color: #9fb0c7; margin-left: .4rem; }
+
+/* Lien montré aux invités */
+.zm-push { position: fixed; inset: 0; z-index: 1090; display: grid; place-items: center; padding: 1rem; background: rgba(8, 14, 25, .72); }
+.zm-push[hidden] { display: none; }
+.zm-push-card { width: min(100%, 460px); padding: 2rem 1.5rem; border-radius: 18px; background: #fff; color: #1b2738; text-align: center; box-shadow: 0 20px 50px rgba(0, 0, 0, .4); }
+.zm-push-card h2 { color: var(--zm-navy); font-weight: 800; }
 
 @media (max-width: 760px) {
     .zm-stage { padding: 8px 8px 0; }
