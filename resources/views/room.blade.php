@@ -18,6 +18,7 @@
                     <button type="button" class="zm-round" data-toggle="audio" aria-pressed="true" title="Couper le micro"><i class="fa-solid fa-microphone"></i></button>
                     <button type="button" class="zm-round" data-toggle="video" aria-pressed="true" title="Couper la caméra"><i class="fa-solid fa-video"></i></button>
                     <button type="button" class="zm-round" data-blur aria-pressed="false" title="Flouter l'arrière-plan"><i class="fa-solid fa-user-large" aria-hidden="true"></i><span class="visually-hidden">Flouter l'arrière-plan</span></button>
+                    <button type="button" class="zm-round" data-bg-open title="Choisir l'arrière-plan (flou ou image)"><i class="fa-solid fa-image" aria-hidden="true"></i><span class="visually-hidden">Choisir l'arrière-plan (flou ou image)</span></button>
                 </div>
                 <div class="zm-level" data-level aria-hidden="true"><span></span></div>
             </div>
@@ -50,6 +51,14 @@
                     <select id="zm-mic" class="form-select form-select-sm mb-2" data-device="audioinput"></select>
                     <label class="form-label small text-white-50 mb-1" for="zm-cam">Caméra</label>
                     <select id="zm-cam" class="form-select form-select-sm" data-device="videoinput"></select>
+                </div>
+                {{-- Haut-parleur : son de test et sortie choisie (zukomeet-materiel.js). --}}
+                <div class="zm-speaker mb-4">
+                    <div data-speaker-wrap hidden>
+                        <label class="form-label small text-white-50 mb-1" for="zm-speaker">Haut-parleur</label>
+                        <select id="zm-speaker" class="form-select form-select-sm mb-2" data-speaker></select>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-light" data-speaker-test><i class="fa-solid fa-volume-high me-2" aria-hidden="true"></i>Tester le son</button>
                 </div>
 
                 <div class="alert alert-warning small" data-media-error hidden></div>
@@ -147,6 +156,7 @@
                         <label class="form-check-label" for="zm-blur-call">Flouter l'arrière-plan</label>
                     </div>
                     <p class="small text-white-50" data-blur-note aria-live="polite"></p>
+                    @include('partials.appel-reglages')
                     <h3 class="zm-settings-title">Sous-titres</h3>
                     @if ($isHost)
                         <div class="form-check form-switch">
@@ -208,6 +218,10 @@
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
                         <li><button class="dropdown-item" type="button" data-blur aria-pressed="false"><i class="fa-solid fa-user-large me-2" aria-hidden="true"></i><span data-blur-label>Flouter l'arrière-plan</span></button></li>
+                        {{-- Confort de l'appel (zukomeet-appel.js). --}}
+                        <li><button class="dropdown-item" type="button" data-bg-open><i class="fa-solid fa-image me-2" aria-hidden="true"></i>Arrière-plan (flou ou image)</button></li>
+                        <li hidden><button class="dropdown-item" type="button" data-pip><i class="fa-solid fa-clone me-2" aria-hidden="true"></i><span data-pip-label>Image dans l'image</span></button></li>
+                        <li class="zm-menu-keys"><button class="dropdown-item" type="button" data-shortcuts-open><i class="fa-solid fa-keyboard me-2" aria-hidden="true"></i>Raccourcis clavier <kbd class="ms-1">?</kbd></button></li>
                         @if (config('zukomeet.files.enabled'))
                             <li class="zm-menu-extra"><button class="dropdown-item" type="button" data-open-panel="files"><i class="fa-solid fa-paperclip me-2" aria-hidden="true"></i>Fichiers</button></li>
                         @endif
@@ -343,6 +357,8 @@
         </div>
     </div>
 
+    @include('partials.appel-fenetres')
+
     <div class="zm-toast" data-toast role="status" aria-live="polite" hidden></div>
     <div class="visually-hidden" data-sr-live aria-live="polite"></div>
 </div>
@@ -354,13 +370,22 @@
         <figcaption class="zm-tile-name"><i class="fa-solid fa-microphone-slash zm-muted" hidden></i><i class="fa-solid fa-hand zm-hand" hidden></i><i class="fa-solid fa-closed-captioning zm-cc" title="Voix transcrite (accord donné)" hidden></i><span></span></figcaption>
         <span class="zm-tile-net" hidden title="Connexion en cours"><i class="fa-solid fa-signal"></i></span>
         <button type="button" class="zm-tile-pin" title="Mettre en grand"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
+        <button type="button" class="zm-tile-full" title="Plein écran" aria-label="Plein écran"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
+        <span class="zm-tile-quality" role="img" aria-label="Connexion bonne" title="Connexion bonne" data-level="3" hidden><i></i><i></i><i></i></span>
     </figure>
 </template>
 
 <script type="application/json" id="zm-config">@json($config)</script>
 @endsection
 
+@push('styles')
+<link rel="stylesheet" href="{{ asset('css/zukomeet-appel.css') }}?v={{ @filemtime(public_path('css/zukomeet-appel.css')) }}">
+@endpush
+
 @push('scripts')
 <script src="{{ asset('js/zukomeet-effects.js') }}?v={{ @filemtime(public_path('js/zukomeet-effects.js')) }}" data-base="{{ asset('vendor/mediapipe') }}/"></script>
+{{-- Chargés avant zukomeet.js, qui les appelle (accroches window.ZukoAppel). --}}
+<script src="{{ asset('js/zukomeet-materiel.js') }}?v={{ @filemtime(public_path('js/zukomeet-materiel.js')) }}"></script>
+<script src="{{ asset('js/zukomeet-appel.js') }}?v={{ @filemtime(public_path('js/zukomeet-appel.js')) }}"></script>
 <script src="{{ asset('js/zukomeet.js') }}?v={{ @filemtime(public_path('js/zukomeet.js')) }}"></script>
 @endpush

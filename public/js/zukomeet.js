@@ -248,6 +248,7 @@
         } catch (e) {
             err.textContent = mediaErrorText(e);
             err.hidden = false;
+            hook('mediaError', err, e);
         }
         const a = audioTrack();
         if (a) a.enabled = state.media.audio;
@@ -255,6 +256,7 @@
         watchLevel();
         refreshLocalUi();
         applyBlur();
+        hook('preview');
     }
 
     function stopTracks(stream) { stream?.getTracks().forEach((t) => t.stop()); }
@@ -399,7 +401,7 @@
             sendVideoToAll();
             applyBlur();
         } catch (e) {
-            toast(mediaErrorText(e));
+            toast(mediaErrorText(e), hook('helpAction', e));
         }
     }
 
@@ -436,7 +438,8 @@
         const screen = state.media.screen;
         const bitrate = screen ? (n <= 2 ? 2500000 : 1200000) : [0, 1500000, 900000, 650000, 450000][Math.min(n, 4)];
         const scale = screen ? 1 : (n <= 2 ? 1 : n === 3 ? 1.5 : 2);
-        for (const peer of state.peers.values()) peer.setQuality(bitrate, scale);
+        const limit = hook('sendLimit') || { bitrate: 1, scale: 1 }; // connexion faible (zukomeet-appel.js)
+        for (const peer of state.peers.values()) peer.setQuality(Math.round(bitrate * limit.bitrate), scale * limit.scale);
     }
 
     /* ---------- Flou d'arrière-plan et réduction du bruit ---------- */
@@ -484,7 +487,7 @@
         stopBlur();
         sendVideoToAll();
         refreshLocalUi();
-        toast(why === 'slow' ? 'Votre appareil a du mal à flouter l\'arrière-plan : le flou est coupé pour garder une image fluide.' : 'Le flou d\'arrière-plan s\'est arrêté.');
+        toast(hook('troubleText', why) || (why === 'slow' ? 'Votre appareil a du mal à flouter l\'arrière-plan : le flou est coupé pour garder une image fluide.' : 'Le flou d\'arrière-plan s\'est arrêté.'));
     }
 
     function setBlurPref(on) {
@@ -529,6 +532,7 @@
             el.hidden = support.available;
             el.textContent = support.reason;
         });
+        hook('effectsUi', { support, on, loading: blurLoading });
     }
 
     /** Réduction du bruit : réglée sur le micro en cours, ou micro rouvert si le navigateur ne sait pas la changer. */
@@ -2125,6 +2129,19 @@
             toast('Copie automatique impossible : le texte est sélectionné, copiez-le (appui long ou Ctrl+C).');
         }
     }
+
+    /* ---------- Accroches de zukomeet-appel.js (chargé avant ce fichier) ---------- */
+
+    /** Appelle une fonction de zukomeet-appel.js si elle existe ; une erreur là-bas n'arrête jamais la réunion. */
+    function hook(name, ...args) {
+        try { return window.ZukoAppel?.[name]?.(...args); } catch (e) { console.warn('ZUKO Meet : accroche', name, e); return undefined; }
+    }
+
+    hook('init', {
+        cfg, state, grid, toast, ask, openDialog, announce, ping, toggle, openPanel, closePanel, startPreview, applyQuality, localView, cameraTrack,
+        setEffect: (on) => { setBlurPref(on); applyBlur(); },
+        restartEffect: () => { stopBlur(); sendVideoToAll(); applyBlur(); },
+    });
 
     /* ---------- Branchements ---------- */
 

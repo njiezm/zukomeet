@@ -1,0 +1,93 @@
+/* ZUKO Meet : confort de l'appel (zukomeet-appel.js) — plein écran des tuiles, qualité du réseau,
+   arrière-plan, raccourcis, image dans l'image, minuteur, haut-parleur, aide aux autorisations. */
+
+/* Tuile : « Plein écran » à côté de « Mettre en grand ». */
+.zm-tile-full { position: absolute; top: 8px; right: 48px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .5); color: #fff; opacity: 0; transition: opacity .15s; }
+.zm-tile:hover .zm-tile-full, .zm-tile-full:focus-visible, .zm-tile-pin:focus-visible + .zm-tile-full { opacity: 1; }
+.zm-tile-full:focus-visible, .zm-tile-pin:focus-visible { outline: 3px solid var(--zm-yellow); outline-offset: 1px; }
+.zm-tile.is-zoomed .zm-tile-full { opacity: 0; pointer-events: none; }
+.zm-tile:fullscreen .zm-tile-full { opacity: 1; }
+.zm-no-tile-fullscreen .zm-tile-full { display: none; }
+/* Petite tuile (téléphone, colonne de l'intervenant) : pas la place pour deux boutons, double appui ou menu suffisent. */
+.zm-tile { container-type: inline-size; }
+@container (max-width: 200px) {
+    .zm-tile-full { display: none; }
+}
+
+/* Qualité de la connexion : trois barres en haut à gauche de la tuile. */
+.zm-tile-quality { position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: flex-end; gap: 2px; height: 22px; padding: 4px 6px; border-radius: 8px; background: rgba(0, 0, 0, .5); }
+.zm-tile-quality[hidden] { display: none; }
+.zm-tile-quality i { display: block; width: 4px; border-radius: 1px; background: rgba(255, 255, 255, .3); }
+.zm-tile-quality i:nth-child(1) { height: 5px; }
+.zm-tile-quality i:nth-child(2) { height: 9px; }
+.zm-tile-quality i:nth-child(3) { height: 13px; }
+.zm-tile-quality[data-level="3"] i { background: #5fd38d; }
+.zm-tile-quality[data-level="2"] i:nth-child(-n+2) { background: var(--zm-yellow); }
+.zm-tile-quality[data-level="1"] i:nth-child(1) { background: #ff6b5e; }
+
+/* Minuteur dans la barre (à côté de l'heure). */
+.zm-timer { margin-left: .35rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.zm-timer[hidden] { display: none; }
+.zm-timer .is-soon { color: var(--zm-yellow); font-weight: 700; }
+
+/* Haut-parleur (aperçu avant d'entrer, réglages). */
+.zm-panel .zm-settings .form-select { background-color: #fff; color: #1b2738; border-color: #c5cfdc; }
+.zm-panel .zm-settings .form-label { color: #34445a; }
+
+/* Fenêtre « Arrière-plan ». */
+.zm-bg-card { width: min(100%, 560px); padding: 1.25rem; text-align: left; }
+.zm-bg-preview { position: relative; aspect-ratio: 16 / 9; max-height: 34dvh; margin: 0 auto .9rem; border-radius: 12px; overflow: hidden; background: var(--zm-ink); }
+.zm-bg-preview video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
+.zm-bg-preview-off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4rem; color: #9fb0c7; }
+.zm-bg-preview-off[hidden] { display: none; }
+.zm-bg-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin-bottom: .75rem; }
+.zm-bg-choice { display: flex; flex-direction: column; align-items: stretch; gap: .25rem; min-width: 0; padding: 4px; border: 2px solid transparent; border-radius: 10px; background: transparent; color: #1b2738; font-size: .8rem; text-align: center; }
+.zm-bg-choice[hidden] { display: none; }
+.zm-bg-choice > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zm-bg-thumb { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: 7px; object-fit: cover; background: #eef2f7; color: var(--zm-navy); font-size: 1.1rem; }
+.zm-bg-thumb-blur { background: radial-gradient(circle at 50% 60%, #8aa0bf 0 22%, transparent 23%), linear-gradient(135deg, #c9d6e6, #8ea6c4); color: #fff; filter: blur(.3px); }
+.zm-bg-choice:hover { border-color: #c5cfdc; }
+.zm-bg-choice.is-active { border-color: var(--zm-navy); background: #fff8d6; }
+.zm-bg-choice:focus-visible { outline: 3px solid var(--zm-yellow); outline-offset: 1px; }
+.zm-bg-choice:disabled { opacity: .4; }
+@media (max-width: 420px) {
+    .zm-bg-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .zm-bg-card { padding: 1rem .75rem; }
+}
+
+/* Fenêtre « Raccourcis clavier ». */
+.zm-shortcuts-card { width: min(100%, 520px); padding: 1.5rem; text-align: left; }
+.zm-shortcuts { width: 100%; border-collapse: collapse; }
+.zm-shortcuts th, .zm-shortcuts td { padding: .4rem .25rem; border-top: 1px solid #e6ebf2; vertical-align: middle; }
+.zm-shortcuts tr:first-child th, .zm-shortcuts tr:first-child td { border-top: 0; }
+.zm-shortcuts th { width: 9.5rem; font-weight: 400; white-space: nowrap; color: #34445a; }
+.zm-shortcuts tr[hidden] { display: none; }
+.zm-shortcuts kbd, .dropdown-item kbd { display: inline-block; min-width: 1.7em; padding: .1rem .4rem; border-radius: 5px; background: #eef2f7; color: #1b2738; border: 1px solid #c5cfdc; box-shadow: inset 0 -2px 0 #c5cfdc; font-family: inherit; font-size: .85em; text-align: center; }
+.dropdown-item kbd { background: rgba(255, 255, 255, .12); color: inherit; border-color: rgba(255, 255, 255, .25); box-shadow: none; padding: 0 .35rem; }
+/* Écran tactile sans clavier : pas d'entrée « Raccourcis clavier » dans le menu. */
+@media (hover: none) and (pointer: coarse) {
+    .zm-menu-keys { display: none; }
+}
+
+/* Aide « Autoriser la caméra et le micro ». */
+.zm-help-card { width: min(100%, 520px); padding: 1.5rem; text-align: left; }
+.zm-help-steps { padding-left: 1.3rem; margin-bottom: .75rem; }
+.zm-help-steps li { margin-bottom: .4rem; }
+
+/* Fenêtre « image dans l'image » (Document Picture-in-Picture). */
+.zm-pip-body { margin: 0; background: var(--zm-ink); overflow: hidden; }
+.zm-pip { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
+.zm-pip video { width: 100%; height: 100%; object-fit: contain; }
+.zm-pip video.is-mirrored { transform: scaleX(-1); }
+.zm-pip video[hidden], .zm-pip-avatar[hidden] { display: none; }
+.zm-pip-avatar span { display: grid; place-items: center; width: 84px; height: 84px; border-radius: 50%; background: var(--zm-surface-2); color: #fff; font-size: 1.8rem; font-weight: 800; }
+.zm-pip-name { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 16px); padding: 2px 8px; border-radius: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zm-pip-tools { position: absolute; bottom: 8px; left: 0; right: 0; display: flex; justify-content: center; gap: 8px; }
+.zm-pip-tools .zm-round { width: 40px; height: 40px; font-size: .95rem; }
+
+@media (max-width: 760px) {
+    .zm-tile-full { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .zm-tile-full { transition: none; }
+}

@@ -16,6 +16,10 @@
     <p class="text-secondary mb-4">Quelques secondes pour vérifier que tout est prêt. Rien n'est enregistré ni envoyé.</p>
 
     <div class="alert alert-success" data-summary role="status" aria-live="polite" hidden></div>
+    <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2" data-permission hidden>
+        <span class="flex-grow-1" data-permission-text>La caméra ou le micro sont bloqués.</span>
+        <button type="button" class="btn btn-sm btn-zm" data-permission-help><i class="fa-solid fa-circle-question me-2" aria-hidden="true"></i>Comment autoriser ?</button>
+    </div>
 
     <div class="row g-4">
         <div class="col-lg-6">
@@ -47,7 +51,11 @@
 
             <section class="zm-check-card" data-check="speaker" aria-labelledby="zm-check-speaker">
                 <h2 class="h5" id="zm-check-speaker"><span class="zm-check-state" data-state-icon></span>Haut-parleur</h2>
-                <button type="button" class="btn btn-outline-primary" data-play><i class="fa-solid fa-volume-high me-2"></i>Écouter le son de test</button>
+                <div data-speaker-wrap hidden>
+                    <label for="zm-test-speaker" class="form-label small text-secondary mb-1">Sortie du son</label>
+                    <select id="zm-test-speaker" class="form-select mb-3" data-speaker></select>
+                </div>
+                <button type="button" class="btn btn-outline-primary" data-play><i class="fa-solid fa-volume-high me-2" aria-hidden="true"></i>Tester le son</button>
                 <div class="mt-3" data-heard hidden>
                     <p class="mb-2">Avez-vous entendu le son ?</p>
                     <button type="button" class="btn btn-zm btn-sm me-2" data-heard-yes>Oui</button>
@@ -74,6 +82,11 @@
 <script type="application/json" id="zm-test-config">@json($config)</script>
 @endsection
 
+@push('styles')
+<link rel="stylesheet" href="{{ asset('css/zukomeet-appel.css') }}?v={{ @filemtime(public_path('css/zukomeet-appel.css')) }}">
+@endpush
+
 @push('scripts')
+<script src="{{ asset('js/zukomeet-materiel.js') }}?v={{ @filemtime(public_path('js/zukomeet-materiel.js')) }}"></script>
 <script src="{{ asset('js/zukomeet-test.js') }}?v={{ @filemtime(public_path('js/zukomeet-test.js')) }}"></script>
 @endpush

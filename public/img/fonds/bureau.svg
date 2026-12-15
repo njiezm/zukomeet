@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="mur" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef1f4"/><stop offset="1" stop-color="#d9dee5"/></linearGradient>
+    <linearGradient id="ciel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9cdea"/><stop offset=".7" stop-color="#dcebf6"/><stop offset="1" stop-color="#f2f6f0"/></linearGradient>
+    <linearGradient id="sol" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b99b7c"/><stop offset="1" stop-color="#9c7f62"/></linearGradient>
+    <filter id="doux" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <g filter="url(#doux)">
+    <rect width="1280" height="720" fill="url(#mur)"/>
+    <rect x="700" y="70" width="480" height="430" rx="6" fill="#c9ced6"/>
+    <rect x="716" y="86" width="448" height="398" fill="url(#ciel)"/>
+    <ellipse cx="830" cy="430" rx="190" ry="70" fill="#b9d3a9" opacity=".8"/>
+    <ellipse cx="1060" cy="450" rx="160" ry="60" fill="#a8c79a" opacity=".8"/>
+    <rect x="936" y="86" width="8" height="398" fill="#c9ced6"/>
+    <rect x="716" y="280" width="448" height="8" fill="#c9ced6"/>
+    <rect x="690" y="500" width="500" height="18" rx="4" fill="#bfc5ce"/>
+    <rect x="80" y="210" width="420" height="14" rx="3" fill="#a98b6d"/>
+    <rect x="80" y="380" width="420" height="14" rx="3" fill="#a98b6d"/>
+    <rect x="104" y="128" width="26" height="82" fill="#3b5b7d"/><rect x="134" y="140" width="22" height="70" fill="#e0b54a"/><rect x="160" y="120" width="30" height="90" fill="#7a8fa6"/><rect x="194" y="146" width="20" height="64" fill="#c46a4a"/>
+    <rect x="300" y="150" width="70" height="60" rx="30" fill="#f6f7f9"/><rect x="420" y="160" width="44" height="50" rx="6" fill="#5f7f69"/>
+    <rect x="120" y="300" width="96" height="80" rx="6" fill="#ffffff"/><rect x="130" y="310" width="76" height="60" fill="#c3d8e8"/>
+    <rect x="260" y="296" width="24" height="84" fill="#264766"/><rect x="288" y="310" width="20" height="70" fill="#d9d2c4"/><rect x="312" y="300" width="28" height="80" fill="#8c6f56"/><rect x="344" y="320" width="18" height="60" fill="#e0b54a"/>
+    <rect x="0" y="600" width="1280" height="120" fill="url(#sol)"/>
+    <rect x="0" y="596" width="1280" height="8" fill="#c6b49f"/>
+    <path d="M560 600 q-10 -120 40 -210 q-30 110 -10 210z" fill="#4f7a55"/>
+    <path d="M600 600 q30 -140 110 -190 q-70 90 -80 190z" fill="#5e8c62"/>
+    <path d="M580 600 q-70 -100 -130 -130 q60 30 100 130z" fill="#46704c"/>
+    <rect x="540" y="560" width="110" height="80" rx="10" fill="#e9e3da"/>
+  </g>
+</svg>

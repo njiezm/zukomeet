@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="ciel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fb4df"/><stop offset=".6" stop-color="#cfe4f2"/><stop offset="1" stop-color="#f4e9d0"/></linearGradient>
+    <radialGradient id="soleil"><stop offset="0" stop-color="#fff3c4"/><stop offset=".35" stop-color="#ffe08a" stop-opacity=".8"/><stop offset="1" stop-color="#ffe08a" stop-opacity="0"/></radialGradient>
+    <filter id="doux" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="2.5"/></filter>
+  </defs>
+  <g filter="url(#doux)">
+    <rect width="1280" height="720" fill="url(#ciel)"/>
+    <circle cx="960" cy="220" r="200" fill="url(#soleil)"/>
+    <ellipse cx="300" cy="150" rx="120" ry="26" fill="#ffffff" opacity=".7"/>
+    <ellipse cx="380" cy="135" rx="80" ry="22" fill="#ffffff" opacity=".7"/>
+    <ellipse cx="760" cy="110" rx="90" ry="18" fill="#ffffff" opacity=".55"/>
+    <path d="M0 430 L180 300 L330 400 L520 250 L720 410 L900 320 L1100 420 L1280 330 V720 H0z" fill="#9db3c8"/>
+    <path d="M0 480 C 200 400, 400 470, 620 430 S 1000 380, 1280 450 V720 H0z" fill="#8fb47c"/>
+    <path d="M0 560 C 260 500, 520 580, 800 530 S 1120 520, 1280 560 V720 H0z" fill="#6f9a5e"/>
+    <path d="M0 640 C 300 600, 700 660, 1280 620 V720 H0z" fill="#5a8450"/>
+    <path d="M150 560 l24 -90 l24 90z" fill="#3f6a45"/><path d="M190 566 l18 -70 l18 70z" fill="#4a7650"/>
+    <path d="M1060 545 l26 -100 l26 100z" fill="#3f6a45"/><path d="M1100 552 l20 -76 l20 76z" fill="#4a7650"/>
+  </g>
+</svg>

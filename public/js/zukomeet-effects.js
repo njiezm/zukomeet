@@ -8,8 +8,13 @@
  *    image réduite à 256 × 144 pour le découpage, fond flouté et personne nette dessinés sur un canevas,
  *    dont la piste vidéo (captureStream) remplace la caméra dans les connexions.
  *
+ * 3. Image d'arrière-plan à la place du flou (même découpage, toujours sur le canevas) : choisie avec
+ *    ZukoEffects.setBackground({ type: 'image', image }), changée en direct sans relancer la caméra.
+ *    L'image reste sur l'appareil.
+ *
  * Usage : ZukoEffects.support(track) → { available, native, reason } ;
- *         await ZukoEffects.blur(track, { onTrouble }) → { kind, track, source, stop() }.
+ *         await ZukoEffects.blur(track, { onTrouble }) → { kind, track, source, stop() } ;
+ *         ZukoEffects.setBackground({ type: 'blur' } | { type: 'image', image }) ; ZukoEffects.imagesSupported().
  */
 (() => {
     'use strict';
@@ -47,7 +52,34 @@
             && typeof HTMLCanvasElement !== 'undefined' && !!HTMLCanvasElement.prototype.captureStream;
     }
 
+    /* Arrière-plan voulu : flou (par défaut) ou image, dessinée en « cover » et gardée prête à la bonne taille. */
+    let background = { type: 'blur' };
+    let backdropCache = null;
+
+    function setBackground(bg) {
+        background = bg && bg.type === 'image' && bg.image ? { type: 'image', image: bg.image } : { type: 'blur' };
+        backdropCache = null;
+    }
+
+    function backdrop(W, H) {
+        if (background.type !== 'image') return null;
+        const img = background.image;
+        if (backdropCache && backdropCache.image === img && backdropCache.w === W && backdropCache.h === H) return backdropCache.canvas;
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        if (!iw || !ih) return null;
+        const [c, x] = canvas(W, H);
+        const s = Math.max(W / iw, H / ih);
+        x.drawImage(img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
+        backdropCache = { image: img, w: W, h: H, canvas: c };
+        return c;
+    }
+
     function support(track) {
+        if (background.type === 'image') {
+            return canvasBlur() ? { available: true, native: false, reason: '' }
+                : { available: false, native: false, reason: 'Les images d\'arrière-plan ne sont pas disponibles dans ce navigateur. Essayez Chrome, Edge ou Firefox récents sur ordinateur.' };
+        }
         if (nativeBlur(track)) return { available: true, native: true, reason: '' };
         if (canvasBlur()) return { available: true, native: false, reason: '' };
         return { available: false, native: false, reason: 'Le flou d\'arrière-plan n\'est pas disponible dans ce navigateur. Essayez Chrome, Edge ou Firefox récents sur ordinateur.' };
@@ -156,8 +188,11 @@
             pctx.globalCompositeOperation = 'destination-in';
             pctx.imageSmoothingEnabled = true;
             pctx.drawImage(mask, 0, 0, W, H);
-            // Fond flouté (filtre du canevas, ou réduction puis agrandissement si le navigateur ne l'a pas).
-            if (filterOk) {
+            // Fond : image choisie, ou image floutée (filtre du canevas, ou réduction puis agrandissement si le navigateur ne l'a pas).
+            const back = backdrop(W, H);
+            if (back) {
+                ctx.drawImage(back, 0, 0);
+            } else if (filterOk) {
                 ctx.filter = 'blur(14px)';
                 ctx.drawImage(video, -20, -20, W + 40, H + 40);
                 ctx.filter = 'none';
@@ -199,7 +234,7 @@
 
     async function blur(source, { onTrouble } = {}) {
         if (!source || source.readyState === 'ended') throw new Error('Caméra arrêtée');
-        if (nativeBlur(source)) {
+        if (background.type !== 'image' && nativeBlur(source)) {
             await source.applyConstraints({ backgroundBlur: true });
             return {
                 kind: 'native',
@@ -212,5 +247,5 @@
         return canvasPipeline(source, onTrouble);
     }
 
-    window.ZukoEffects = { support, blur };
+    window.ZukoEffects = { support, blur, setBackground, imagesSupported: canvasBlur, background: () => background.type };
 })();
