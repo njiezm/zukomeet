@@ -20,12 +20,19 @@ return [
     'room_idle_days' => (int) env('ZUKOMEET_ROOM_IDLE_DAYS', 30),
 
     // Serveurs qui aident deux navigateurs à se trouver (STUN) et relais pour les réseaux qui bloquent (TURN).
-    // TURN facultatif : ZUKOMEET_TURN_URLS (séparées par des virgules), ZUKOMEET_TURN_USERNAME, ZUKOMEET_TURN_CREDENTIAL.
+    // TURN facultatif : Metered (ZUKOMEET_TURN_METERED_*), sinon ZUKOMEET_TURN_URLS (séparées par des virgules),
+    // ZUKOMEET_TURN_USERNAME, ZUKOMEET_TURN_CREDENTIAL ; sans relais, STUN seul. Voir App\Services\IceServers.
     'ice' => [
         'stun' => array_values(array_filter(array_map('trim', explode(',', (string) env('ZUKOMEET_STUN_URLS', 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302'))))),
         'turn' => array_values(array_filter(array_map('trim', explode(',', (string) env('ZUKOMEET_TURN_URLS', ''))))),
         'turn_username' => env('ZUKOMEET_TURN_USERNAME'),
         'turn_credential' => env('ZUKOMEET_TURN_CREDENTIAL'),
+        // Relais Metered (Open Relay, offre gratuite) : prioritaire sur les réglages ci-dessus quand il répond.
+        // Domaine de l'application (« monapp.metered.live ») et clé d'API de l'identifiant TURN (tableau de bord Metered).
+        'metered_domain' => env('ZUKOMEET_TURN_METERED_DOMAIN'),
+        'metered_api_key' => env('ZUKOMEET_TURN_METERED_API_KEY'),
+        // Serveurs reçus de Metered gardés ce nombre d'heures (un appel à Metered au plus par période).
+        'metered_cache_hours' => (int) env('ZUKOMEET_TURN_METERED_CACHE_HOURS', 4),
     ],
 
     // Liaison avec ZUKO : jeton de l'API interne (ZUKO crée les salles des rendez-vous « Visio »)

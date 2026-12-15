@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Participant;
 use App\Models\Room;
+use App\Services\IceServers;
 use App\Support\ZukoUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -52,7 +53,7 @@ class RoomController extends Controller
                 'lobby' => $room->lobby,
                 'capacity' => $room->capacity(),
                 'present' => $room->present()->orderBy('admitted_at')->limit(6)->pluck('name')->all(),
-                'iceServers' => self::iceServers(),
+                'iceServers' => app(IceServers::class)->forBrowsers(),
                 'endpoints' => [
                     'join' => route('rooms.join', $room),
                     'sync' => url('/api/salle/'.$room->code.'/sync'),
@@ -104,20 +105,5 @@ class RoomController extends Controller
             // Les échanges lus commencent ici : rien de ce qui s'est dit avant l'arrivée.
             'after' => (int) $room->signals()->max('id'),
         ], 201);
-    }
-
-    /** @return list<array<string, mixed>> */
-    public static function iceServers(): array
-    {
-        $ice = config('zukomeet.ice');
-        $servers = [];
-        if ($ice['stun'] !== []) {
-            $servers[] = ['urls' => $ice['stun']];
-        }
-        if ($ice['turn'] !== []) {
-            $servers[] = ['urls' => $ice['turn'], 'username' => (string) $ice['turn_username'], 'credential' => (string) $ice['turn_credential']];
-        }
-
-        return $servers;
     }
 }
