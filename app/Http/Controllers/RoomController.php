@@ -41,28 +41,43 @@ class RoomController extends Controller
     public function show(Request $request, Room $room): View
     {
         $user = ZukoUser::get($request);
+        $role = $room->roleFor($user);
+        $organizer = $role !== null;
 
         return view('room', [
             'room' => $room,
             'user' => $user,
-            'isHost' => $room->isHostedBy($user),
+            'role' => $role,
+            'isHost' => $organizer,
+            'actions' => $organizer ? $room->organizerActions() : [],
             'config' => [
                 'code' => $room->code,
                 'title' => $room->label(),
                 'url' => $room->url(),
-                'isHost' => $room->isHostedBy($user),
-                'lobby' => $room->lobby,
+                'isHost' => $organizer,
+                'role' => $role ?? 'guest',
+                'lobby' => $room->hasLobby(),
+                'personal' => $room->isPersonal(),
                 'capacity' => $room->capacity(),
                 'present' => $room->present()->orderBy('admitted_at')->limit(6)->pluck('name')->all(),
                 'iceServers' => app(IceServers::class)->forBrowsers(),
+                // Liens de ZUKO : seulement pour l'organisateur et l'équipe (jamais envoyés aux invités).
+                'actions' => $organizer ? $room->organizerActions() : [],
                 'endpoints' => [
                     'join' => route('rooms.join', $room),
                     'sync' => url('/api/salle/'.$room->code.'/sync'),
                     'action' => url('/api/salle/'.$room->code.'/action'),
                     'leave' => url('/api/salle/'.$room->code.'/quitter'),
+                    'notes' => url('/api/salle/'.$room->code.'/notes'),
                 ],
             ],
         ]);
+    }
+
+    /** Salle personnelle : meet.zuko.fr/p/{slug}. */
+    public function showPersonal(Request $request, string $slug): View
+    {
+        return $this->show($request, Room::query()->where('slug', Str::lower($slug))->firstOrFail());
     }
 
     /** Entrer dans la salle : renvoie l'identifiant et le jeton de ce navigateur pour les échanges. */
@@ -75,21 +90,22 @@ class RoomController extends Controller
             'video' => ['nullable', 'boolean'],
         ]);
         $user = ZukoUser::get($request);
-        $host = $room->isHostedBy($user);
+        $role = $room->roleFor($user);
+        $host = $role !== null;
         $name = trim(preg_replace('/\s+/u', ' ', strip_tags($data['name'])));
         if ($name === '') {
             return response()->json(['message' => 'Indiquez votre nom pour que les autres vous reconnaissent.'], 422);
         }
 
         // Salle pleine : seuls ceux qui attendent en salle d'attente peuvent encore arriver (ils entreront à une place libre).
-        if ($room->isFull() && ($host || ! $room->lobby)) {
+        if ($room->isFull() && ($host || ! $room->hasLobby())) {
             return response()->json([
                 'message' => 'La réunion est complète ('.$room->capacity().' personnes au plus). Réessayez quand quelqu\'un sera parti.',
                 'full' => true,
             ], 409);
         }
 
-        [$participant, $token] = Participant::enter($room, Str::limit($name, 80, ''), $host, (bool) ($data['audio_only'] ?? false));
+        [$participant, $token] = Participant::enter($room, Str::limit($name, 80, ''), $role, (bool) ($data['audio_only'] ?? false));
         $participant->update(['media' => [
             'audio' => (bool) ($data['audio'] ?? true),
             'video' => ! $participant->audio_only && (bool) ($data['video'] ?? true),

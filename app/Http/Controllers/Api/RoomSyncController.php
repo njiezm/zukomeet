@@ -75,7 +75,7 @@ class RoomSyncController extends Controller
         // Qui attend en salle d'attente ne voit pas encore qui est dans la réunion.
         $present = $me->status !== Participant::ADMITTED ? collect()
             : $all->filter(fn (Participant $p) => $p->id !== $me->id && $p->isPresent())->values();
-        $waiting = $me->isHost()
+        $waiting = $me->isOrganizer()
             ? $all->filter(fn (Participant $p) => $p->status === Participant::WAITING
                 && $p->last_seen_at?->gte($now->copy()->subSeconds((int) config('zukomeet.presence_seconds'))))->values()
             : collect();
@@ -105,7 +105,7 @@ class RoomSyncController extends Controller
                 'at' => $s->created_at?->toIso8601String(),
             ])->all(),
             'capacity' => $room->capacity(),
-            'lobby' => $room->lobby,
+            'lobby' => $room->hasLobby(),
         ]);
     }
 
@@ -113,18 +113,27 @@ class RoomSyncController extends Controller
     public function action(Request $request, Room $room): JsonResponse
     {
         $me = $this->participant($request, $room);
-        abort_unless($me->isHost() && $me->status === Participant::ADMITTED, 403);
+        abort_unless($me->isOrganizer() && $me->status === Participant::ADMITTED, 403);
 
         $data = $request->validate([
-            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lobby'])],
-            'participant' => ['required_unless:action,lobby', 'nullable', 'uuid'],
+            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lobby', 'push'])],
+            'participant' => ['required_unless:action,lobby,push', 'nullable', 'uuid'],
             'value' => ['nullable', 'boolean'],
+            'index' => ['required_if:action,push', 'nullable', 'integer', 'min:0'],
         ]);
 
         if ($data['action'] === 'lobby') {
+            // Salle personnelle (lien permanent, parfois public) : la salle d'attente ne se désactive pas.
+            if ($room->isPersonal()) {
+                return response()->json(['message' => 'Dans votre salle personnelle, la salle d\'attente reste toujours active.', 'lobby' => true], 422);
+            }
             $room->forceFill(['lobby' => (bool) ($data['value'] ?? false)])->save();
 
             return response()->json(['lobby' => $room->lobby]);
+        }
+
+        if ($data['action'] === 'push') {
+            return $this->push($room, $me, (int) $data['index']);
         }
 
         $target = $room->participants()->where('public_id', $data['participant'])->firstOrFail();
@@ -157,6 +166,24 @@ class RoomSyncController extends Controller
         }
 
         return response()->json(['participant' => $target->fresh()->toPublic()]);
+    }
+
+    /** Afficher en grand chez les invités un lien de la salle prévu pour (« push »), avec un bouton « Ouvrir ». */
+    private function push(Room $room, Participant $me, int $index): JsonResponse
+    {
+        $action = $room->organizerActions()[$index] ?? null;
+        if ($action === null || ! $action['push']) {
+            return response()->json(['message' => 'Ce lien ne peut pas être montré aux invités.'], 422);
+        }
+        Signal::query()->create([
+            'room_id' => $room->id,
+            'from_participant_id' => $me->id,
+            'to_participant_id' => null,
+            'type' => 'push',
+            'payload' => json_encode(['label' => $action['label'], 'url' => $action['url'], 'icon' => $action['icon'], 'by' => $me->name], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+
+        return response()->json(['pushed' => $action['label']]);
     }
 
     /** Départ (bouton « Quitter » ou onglet fermé). */
@@ -198,6 +225,10 @@ class RoomSyncController extends Controller
             $type = $signal['type'];
             $to = isset($signal['to']) ? $byPublic->get($signal['to']) : null;
 
+            // Liens montrés aux invités : seulement par l'action « push » de l'organisateur, jamais en direct.
+            if ($type === 'push') {
+                continue;
+            }
             if ($type === 'chat') {
                 $text = trim(mb_substr((string) $signal['payload'], 0, 2000));
                 if ($text === '') {
@@ -208,7 +239,7 @@ class RoomSyncController extends Controller
                 continue;
             }
             // Messages WebRTC et demandes de l'organisateur : toujours à une personne entrée dans la salle.
-            if ($to === null || $to->id === $me->id || $to->status !== Participant::ADMITTED || ($type === 'mute' && ! $me->isHost())) {
+            if ($to === null || $to->id === $me->id || $to->status !== Participant::ADMITTED || ($type === 'mute' && ! $me->isOrganizer())) {
                 continue;
             }
             $rows[] = ['room_id' => $room->id, 'from_participant_id' => $me->id, 'to_participant_id' => $to->id, 'type' => $type, 'payload' => $signal['payload'], 'created_at' => $now];

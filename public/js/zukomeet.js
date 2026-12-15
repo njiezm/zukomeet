@@ -75,6 +75,10 @@
         return (name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
     }
 
+    /* Organisateur ou co-organisateur (équipe ZUKO) : mêmes droits dans la salle. */
+    function isOrganizer(role = state.role) { return role === 'host' || role === 'cohost'; }
+    function roleLabel(role) { return role === 'host' ? 'Organisateur' : role === 'cohost' ? 'Co-organisateur' : ''; }
+
     function avatarColor(id) {
         let h = 0;
         for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 360;
@@ -512,7 +516,7 @@
         tile.classList.toggle('no-video', !hasVideo);
         tile.classList.toggle('is-screen', !!p.media.screen);
         tile.querySelector('.zm-tile-avatar span').textContent = initials(p.name);
-        tile.querySelector('.zm-tile-name span').textContent = p.name + (p.role === 'host' ? ' · organisateur' : '') + (p.media.screen ? ' · présente' : '');
+        tile.querySelector('.zm-tile-name span').textContent = p.name + (isOrganizer(p.role) ? ` · ${roleLabel(p.role).toLowerCase()}` : '') + (p.media.screen ? ' · présente' : '');
         tile.querySelector('.zm-muted').hidden = p.media.audio;
         tile.querySelector('.zm-hand').hidden = !p.media.hand;
     }
@@ -567,7 +571,7 @@
     }
 
     function syncWaiting(list) {
-        if (state.role !== 'host') return;
+        if (!isOrganizer()) return;
         for (const p of list) {
             if (!state.waiting.has(p.id)) {
                 toast(`${p.name} demande à participer.`, { label: 'Faire entrer', run: () => hostAction('admit', p.id) });
@@ -599,7 +603,7 @@
         const me = { id: state.me, name: $('[data-name]').value + ' (vous)', role: state.role, media: state.media };
         list.replaceChildren(...[me, ...state.people.values()].map((p) => {
             const li = personRow(p, 'li');
-            if (state.role === 'host' && p.id !== state.me) {
+            if (isOrganizer() && p.id !== state.me) {
                 if (p.media.audio) li.append(iconButton('fa-microphone-slash', `Couper le micro de ${p.name}`, () => hostAction('mute', p.id)));
                 li.append(iconButton('fa-user-xmark', `Retirer ${p.name} de la réunion`, () => {
                     if (confirm(`Retirer ${p.name} de la réunion ?`)) hostAction('remove', p.id);
@@ -619,9 +623,9 @@
         const name = document.createElement('span');
         name.className = 'zm-person-name';
         name.textContent = p.name;
-        if (p.role === 'host') {
+        if (isOrganizer(p.role)) {
             const s = document.createElement('small');
-            s.textContent = 'Organisateur';
+            s.textContent = roleLabel(p.role);
             name.append(s);
         }
         row.append(av, name);
@@ -666,6 +670,35 @@
         }
         if (action === 'mute') toast('Le micro de ce participant a été coupé.');
         kick();
+    }
+
+    /* ---------- Liens de ZUKO montrés aux invités ---------- */
+
+    /** L'organisateur montre un lien prévu pour (« push ») : il s'affiche en grand chez les invités. */
+    async function pushAction(index) {
+        const res = await api(cfg.endpoints.action, { action: 'push', index }).catch(() => null);
+        const data = res ? await res.json().catch(() => ({})) : {};
+        toast(res && res.ok ? `« ${data.pushed} » est affiché chez les invités.` : (data.message || 'Action impossible : vérifiez votre connexion.'));
+    }
+
+    let pushReturn = null;
+    function showPush(push) {
+        if (!push || !/^https:\/\//.test(push.url || '')) return;
+        const box = $('[data-push]');
+        pushReturn = document.activeElement;
+        $('[data-push-by]').textContent = push.by ? `${push.by} vous propose :` : 'L\'organisateur vous propose :';
+        $('[data-push-label]').textContent = push.label;
+        $('[data-push-icon]').className = `fa-solid fa-${/^[a-z0-9-]+$/.test(push.icon || '') ? push.icon : 'arrow-up-right-from-square'} me-2`;
+        $('[data-push-open]').href = push.url;
+        box.hidden = false;
+        ping();
+        $('[data-push-open]').focus();
+    }
+
+    function hidePush() {
+        $('[data-push]').hidden = true;
+        pushReturn?.focus?.();
+        pushReturn = null;
     }
 
     function ping() {
@@ -781,6 +814,7 @@
         for (const s of data.signals || []) {
             state.after = Math.max(state.after, s.id);
             if (s.type === 'chat') { addMessage(s.name, s.payload, false, s.at); continue; }
+            if (s.type === 'push') { try { showPush(JSON.parse(s.payload)); } catch (e) { /* illisible */ } continue; }
             if (s.type === 'mute') {
                 if (state.media.audio && audioTrack()) {
                     state.media.audio = false;
@@ -860,7 +894,7 @@
         renderPeople();
         keepAwake();
         kick();
-        if (state.role === 'host' && state.people.size === 0) {
+        if (isOrganizer() && state.people.size === 0) {
             toast('Vous êtes seul pour l\'instant. Envoyez le lien aux participants.', { label: 'Copier le lien', run: copyLink });
         }
     }
@@ -954,6 +988,19 @@
         addMessage('', text, true);
         input.value = '';
         kick(true);
+    });
+    $$('[data-push-action]').forEach((b) => b.addEventListener('click', () => pushAction(Number(b.dataset.pushAction))));
+    $('[data-push-open]').addEventListener('click', () => setTimeout(hidePush, 300));
+    $('[data-push-close]').addEventListener('click', hidePush);
+    $('[data-push]').addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') hidePush();
+        // Le focus reste dans la fenêtre : « Ouvrir » ↔ « Plus tard ».
+        if (e.key === 'Tab') {
+            const items = [$('[data-push-open]'), $('[data-push-close]')];
+            const i = items.indexOf(document.activeElement);
+            e.preventDefault();
+            items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
+        }
     });
     $('[data-lobby-switch]')?.addEventListener('change', (e) => {
         hostAction('lobby', null, e.target.checked);

@@ -184,6 +184,12 @@
 .zm-toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); max-width: min(92vw, 560px); padding: .7rem 1rem; border-radius: 10px; background: #fff; color: #1b2738; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); z-index: 1080; display: flex; align-items: center; }
 .zm-toast[hidden] { display: none; }
 
+/* Lien montré aux invités */
+.zm-push { position: fixed; inset: 0; z-index: 1090; display: grid; place-items: center; padding: 1rem; background: rgba(8, 14, 25, .72); }
+.zm-push[hidden] { display: none; }
+.zm-push-card { width: min(100%, 460px); padding: 2rem 1.5rem; border-radius: 18px; background: #fff; color: #1b2738; text-align: center; box-shadow: 0 20px 50px rgba(0, 0, 0, .4); }
+.zm-push-card h2 { color: var(--zm-navy); font-weight: 800; }
+
 @media (max-width: 760px) {
     .zm-stage { padding: 8px 8px 0; }
     .zm-grid { gap: 6px; }

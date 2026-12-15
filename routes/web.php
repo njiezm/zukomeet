@@ -15,6 +15,9 @@ Route::post('/deconnexion', [AuthController::class, 'logout'])->name('auth.logou
 
 Route::post('/reunions', [RoomController::class, 'store'])->name('rooms.store')->middleware('throttle:20,1');
 
+// Salle personnelle permanente (contrat, § 1) : même page, adresse lisible.
+Route::get('/p/{slug}', [RoomController::class, 'showPersonal'])->where('slug', '[A-Za-z0-9](?:[A-Za-z0-9-]{1,38}[A-Za-z0-9])')->name('rooms.personal');
+
 Route::pattern('room', '[a-z]{3}-[a-z]{4}-[a-z]{3}');
 Route::get('/{room}', [RoomController::class, 'show'])->name('rooms.show');
 Route::post('/{room}/rejoindre', [RoomController::class, 'join'])->name('rooms.join')->middleware('throttle:30,1');

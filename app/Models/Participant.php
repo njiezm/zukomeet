@@ -27,17 +27,22 @@ class Participant extends Model
         return $this->belongsTo(Room::class);
     }
 
-    /** @return array{0: self, 1: string} le participant et son jeton secret (montré une seule fois) */
-    public static function enter(Room $room, string $name, bool $host, bool $audioOnly): array
+    /**
+     * @param  bool|string|null  $role  « host », « cohost », null ou « guest » (true : « host »)
+     * @return array{0: self, 1: string} le participant et son jeton secret (montré une seule fois)
+     */
+    public static function enter(Room $room, string $name, bool|string|null $role, bool $audioOnly): array
     {
+        $role = $role === true ? 'host' : (in_array($role, ['host', 'cohost'], true) ? $role : 'guest');
         $token = Str::random(48);
-        $waiting = ! $host && $room->lobby;
+        // Organisateur et co-organisateurs entrent sans attendre ; les invités attendent si la salle d'attente est active.
+        $waiting = $role === 'guest' && $room->hasLobby();
         $participant = static::query()->create([
             'room_id' => $room->id,
             'public_id' => (string) Str::uuid(),
             'token_hash' => hash('sha256', $token),
             'name' => $name,
-            'role' => $host ? 'host' : 'guest',
+            'role' => $role,
             'status' => $waiting ? self::WAITING : self::ADMITTED,
             'audio_only' => $audioOnly,
             'last_seen_at' => now(),
@@ -47,9 +52,10 @@ class Participant extends Model
         return [$participant, $token];
     }
 
-    public function isHost(): bool
+    /** Organisateur ou co-organisateur : faire entrer, refuser, retirer, couper un micro, notes. */
+    public function isOrganizer(): bool
     {
-        return $this->role === 'host';
+        return in_array($this->role, ['host', 'cohost'], true);
     }
 
     public function isPresent(): bool

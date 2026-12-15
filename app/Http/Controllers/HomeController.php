@@ -7,7 +7,6 @@ use App\Services\IceServers;
 use App\Support\ZukoUser;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class HomeController extends Controller
@@ -28,8 +27,7 @@ class HomeController extends Controller
     public function test(Request $request, IceServers $ice): View
     {
         // Venu de l'aperçu d'une réunion : bouton « Retour à la réunion ».
-        $room = Str::lower((string) $request->query('salle'));
-        $back = Room::looksLikeCode($room) ? url('/'.$room) : null;
+        $back = Room::findByReference((string) $request->query('salle'))?->url();
 
         return view('test', [
             'back' => $back,
@@ -40,9 +38,9 @@ class HomeController extends Controller
     /** « Rejoindre » : code de salle ou lien complet collé. */
     public function join(Request $request): RedirectResponse
     {
-        $value = Str::lower(trim((string) $request->input('code')));
-        if (preg_match('~([a-z]{3}-[a-z]{4}-[a-z]{3})~', $value, $m) && Room::query()->where('code', $m[1])->exists()) {
-            return redirect()->route('rooms.show', $m[1]);
+        $room = Room::findByReference((string) $request->input('code'));
+        if ($room !== null) {
+            return redirect()->to($room->url());
         }
 
         return back()->withInput()->withErrors(['code' => 'Aucune réunion ne correspond à ce code. Vérifiez-le auprès de la personne qui vous a invité.']);
