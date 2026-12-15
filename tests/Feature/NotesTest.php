@@ -37,6 +37,11 @@ class NotesTest extends TestCase
         $this->assertSame('Marc', $room->fresh()->notes_author);
         $this->notes($room, $cohost)->assertJsonPath('notes', 'Devis à envoyer')->assertJsonPath('author', 'Marc');
         $this->notes($room, $cohost, ['notes' => str_repeat('a', 20001)])->assertStatus(422);
+
+        // Dernier enregistrement arrivé juste après « Quitter » : accepté.
+        $this->withHeaders($cohost)->postJson("/api/salle/{$room->code}/quitter");
+        $this->notes($room, $cohost, ['notes' => 'Devis à envoyer lundi'])->assertOk();
+        $this->assertSame('Devis à envoyer lundi', $room->fresh()->notes);
     }
 
     public function test_autosave_sends_nothing_then_send_and_end_send_only_changes(): void

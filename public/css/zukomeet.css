@@ -188,6 +188,20 @@
 .zm-toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); max-width: min(92vw, 560px); padding: .7rem 1rem; border-radius: 10px; background: #fff; color: #1b2738; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); z-index: 1080; display: flex; align-items: center; }
 .zm-toast[hidden] { display: none; }
 
+/* Écran de fin : le titre reçoit le focus (lecteurs d'écran), sans cadre visible. */
+[data-ended-title]:focus { outline: none; }
+
+/* Écran de fin de l'organisateur */
+.zm-summary { width: min(100%, 460px); margin-top: 1.25rem; padding: 1.1rem 1.25rem; border-radius: 14px; background: var(--zm-surface); text-align: left; }
+.zm-summary[hidden] { display: none; }
+.zm-summary-next { text-align: center; }
+.zm-summary-duration { font-size: 1.15rem; font-weight: 700; color: #fff; }
+.zm-summary-title { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 800; color: #9fb0c7; margin-bottom: .6rem; }
+.zm-summary-people { list-style: none; padding: 0; margin: 0; }
+.zm-summary-people li { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; border-top: 1px solid #2a3c57; }
+.zm-summary-people li:first-child { border-top: 0; }
+.zm-summary-people small { color: #9fb0c7; margin-left: .4rem; }
+
 /* Lien montré aux invités */
 .zm-push { position: fixed; inset: 0; z-index: 1090; display: grid; place-items: center; padding: 1rem; background: rgba(8, 14, 25, .72); }
 .zm-push[hidden] { display: none; }

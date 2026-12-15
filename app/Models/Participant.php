@@ -13,6 +13,9 @@ class Participant extends Model
     public const REFUSED = 'refused';
     public const LEFT = 'left';
 
+    // Réunion terminée pour tous par l'organisateur.
+    public const ENDED = 'ended';
+
     protected $fillable = ['room_id', 'public_id', 'token_hash', 'name', 'role', 'status', 'audio_only', 'media', 'last_seen_at', 'admitted_at', 'left_at', 'zuko_user_id', 'left_event_at'];
 
     protected $hidden = ['token_hash'];

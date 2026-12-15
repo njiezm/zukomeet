@@ -29,8 +29,9 @@ class RoomSyncController extends Controller
     public function sync(Request $request, Room $room): JsonResponse
     {
         $me = $this->participant($request, $room);
-        if (in_array($me->status, [Participant::REFUSED, Participant::LEFT], true)) {
-            return response()->json(['me' => $me->toPublic(), 'ended' => true]);
+        if (in_array($me->status, [Participant::REFUSED, Participant::LEFT, Participant::ENDED], true)) {
+            // reason : refused (refusé ou retiré), left (parti), ended (réunion terminée pour tous).
+            return response()->json(['me' => $me->toPublic(), 'ended' => true, 'reason' => $me->status]);
         }
 
         $data = $request->validate([
@@ -118,8 +119,8 @@ class RoomSyncController extends Controller
         abort_unless($me->isOrganizer() && $me->status === Participant::ADMITTED, 403);
 
         $data = $request->validate([
-            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lobby', 'push'])],
-            'participant' => ['required_unless:action,lobby,push', 'nullable', 'uuid'],
+            'action' => ['required', Rule::in(['admit', 'refuse', 'remove', 'mute', 'lobby', 'push', 'end'])],
+            'participant' => ['required_unless:action,lobby,push,end', 'nullable', 'uuid'],
             'value' => ['nullable', 'boolean'],
             'index' => ['required_if:action,push', 'nullable', 'integer', 'min:0'],
         ]);
@@ -136,6 +137,10 @@ class RoomSyncController extends Controller
 
         if ($data['action'] === 'push') {
             return $this->push($room, $me, (int) $data['index']);
+        }
+
+        if ($data['action'] === 'end') {
+            return $this->endForAll($room);
         }
 
         $target = $room->participants()->where('public_id', $data['participant'])->firstOrFail();
@@ -170,6 +175,20 @@ class RoomSyncController extends Controller
         return response()->json(['participant' => $target->fresh()->toPublic()]);
     }
 
+    /** « Terminer pour tous » : chacun voit « la réunion est terminée », et ZUKO reçoit la fin tout de suite. */
+    private function endForAll(Room $room): JsonResponse
+    {
+        $now = now();
+        $room->participants()->whereIn('status', [Participant::ADMITTED, Participant::WAITING])->orderBy('id')->get()
+            ->each(function (Participant $p) use ($room, $now) {
+                $p->forceFill(['status' => Participant::ENDED, 'left_at' => $now])->save();
+                $this->lifecycle->left($p->setRelation('room', $room));
+            });
+        $summary = $this->lifecycle->end($room);
+
+        return response()->json(['summary' => $summary]);
+    }
+
     /** Afficher en grand chez les invités un lien de la salle prévu pour (« push »), avec un bouton « Ouvrir ». */
     private function push(Room $room, Participant $me, int $index): JsonResponse
     {
@@ -195,7 +214,8 @@ class RoomSyncController extends Controller
     public function notes(Request $request, Room $room, MeetingNotes $notes): JsonResponse
     {
         $me = $this->participant($request, $room);
-        abort_unless($me->isOrganizer() && $me->status === Participant::ADMITTED, 403);
+        // Aussi juste après le départ : le dernier enregistrement part en même temps que « Quitter ».
+        abort_unless($me->isOrganizer() && $me->status !== Participant::REFUSED && $me->status !== Participant::WAITING, 403);
         $data = $request->validate([
             'notes' => ['nullable', 'string', 'max:'.ZukoEvents::NOTES_MAX],
             'send' => ['nullable', 'boolean'],
@@ -215,21 +235,27 @@ class RoomSyncController extends Controller
     }
 
     /** Départ (bouton « Quitter » ou onglet fermé). */
-    public function leave(Request $request, Room $room): Response
+    public function leave(Request $request, Room $room): Response|JsonResponse
     {
         $me = $this->participant($request, $room);
-        if ($me->status !== Participant::REFUSED) {
+        if (! in_array($me->status, [Participant::REFUSED, Participant::ENDED], true)) {
             $me->forceFill(['status' => Participant::LEFT, 'left_at' => $me->left_at ?? now()])->save();
         }
         $this->lifecycle->left($me->setRelation('room', $room));
 
         // « Quitter » du dernier présent : la réunion est finie tout de suite (sinon, le planificateur
         // la termine après 2 minutes sans personne, ce qui laisse le temps de recharger la page).
+        $summary = null;
         if ($request->boolean('hangup') && $room->session_started_at !== null && ! $room->present()->exists()) {
-            $this->lifecycle->end($room);
+            $summary = $this->lifecycle->end($room);
         }
 
-        return response()->noContent();
+        // Organisateur : de quoi afficher l'écran de fin (durée, participants ; les liens sont déjà dans la page).
+        if (! $me->isOrganizer()) {
+            return response()->noContent();
+        }
+
+        return response()->json(['summary' => $summary ?? ($room->session_started_at !== null ? $this->lifecycle->summary($room) : null)]);
     }
 
     private function participant(Request $request, Room $room): Participant

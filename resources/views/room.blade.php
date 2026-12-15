@@ -121,6 +121,9 @@
                         <li><button class="dropdown-item" type="button" data-share-link hidden><i class="fa-solid fa-share-nodes me-2"></i>Partager le lien</button></li>
                         <li><button class="dropdown-item" type="button" data-fullscreen><i class="fa-solid fa-expand me-2"></i>Plein écran</button></li>
                         <li><button class="dropdown-item" type="button" data-toggle-layout><i class="fa-solid fa-table-cells-large me-2"></i>Changer de disposition</button></li>
+                        @if ($isHost)
+                            <li><button class="dropdown-item text-warning" type="button" data-end-all><i class="fa-solid fa-door-closed me-2"></i>Terminer pour tous</button></li>
+                        @endif
                         @if ($actions !== [])
                             <li><hr class="dropdown-divider"></li>
                             <li><h6 class="dropdown-header">Dans ZUKO</h6></li>
@@ -145,12 +148,29 @@
         </footer>
     </section>
 
-    {{-- 4. Fin. --}}
+    {{-- 4. Fin : merci pour les invités ; résumé et suites à donner pour l'organisateur. --}}
     <section class="zm-center" data-view="ended" hidden>
-        <i class="fa-solid fa-circle-check fa-3x text-warning mb-4"></i>
-        <h1 class="h4" data-ended-title>Vous avez quitté la réunion</h1>
+        <i class="fa-solid fa-circle-check fa-3x text-warning mb-4" aria-hidden="true"></i>
+        <h1 class="h4" data-ended-title tabindex="-1">Vous avez quitté la réunion</h1>
         <p class="text-white-50" data-ended-text></p>
-        <div class="d-flex gap-2 justify-content-center mt-2">
+        @if ($isHost)
+            <div class="zm-summary" data-summary hidden>
+                <p class="zm-summary-duration mb-3"><i class="fa-solid fa-clock me-2" aria-hidden="true"></i><span data-summary-duration></span></p>
+                <h2 class="zm-summary-title">Participants</h2>
+                <ul class="zm-summary-people" data-summary-people></ul>
+            </div>
+            @if ($actions !== [])
+                <div class="zm-summary zm-summary-next">
+                    <h2 class="zm-summary-title">Et maintenant ?</h2>
+                    <div class="d-flex flex-wrap gap-2 justify-content-center">
+                        @foreach ($actions as $action)
+                            <a class="btn {{ $loop->first ? 'btn-zm' : 'btn-outline-light' }}" href="{{ $action['url'] }}" target="_blank" rel="noopener"><i class="fa-solid fa-{{ $action['icon'] }} me-2" aria-hidden="true"></i>{{ $action['label'] }}</a>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
+        @endif
+        <div class="d-flex gap-2 justify-content-center mt-4">
             <button type="button" class="btn btn-zm" data-rejoin>Revenir dans la réunion</button>
             <a class="btn btn-outline-light" href="{{ route('home') }}">Accueil</a>
         </div>

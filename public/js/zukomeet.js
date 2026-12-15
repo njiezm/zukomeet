@@ -858,7 +858,7 @@
     }
 
     function receive(data) {
-        if (data.ended) return end(state.view === 'waiting' ? 'refused' : 'removed');
+        if (data.ended) return end(data.reason === 'ended' ? 'over' : state.view === 'waiting' ? 'refused' : 'removed');
         state.role = data.me.role;
         if (data.me.status === 'admitted' && state.view === 'waiting') enterCall();
         if (state.view !== 'call') return;
@@ -965,10 +965,15 @@
         }).catch(() => null);
     }
 
-    function end(reason) {
+    /**
+     * Fin de la réunion pour ce navigateur. reason : left (bouton « Quitter »), closed (l'organisateur a
+     * terminé pour tous, ici), over (terminée par l'organisateur, vu des autres), refused, removed, gone.
+     */
+    async function end(reason, summary) {
         if (state.view === 'ended') return;
-        saveNotes(true, true);
-        leave(reason === 'left');
+        const organizer = isOrganizer();
+        if (reason !== 'closed') saveNotes(true, true);
+        const leaving = reason === 'closed' ? Promise.resolve(null) : leave(reason === 'left');
         clearTimeout(state.timer);
         for (const peer of state.peers.values()) peer.close();
         state.peers.clear();
@@ -978,15 +983,68 @@
         state.me = null;
         state.wakeLock?.release().catch(() => {});
         const texts = {
-            left: ['Vous avez quitté la réunion', ''],
+            left: organizer ? ['Vous avez quitté la réunion', ''] : ['Merci, la réunion est terminée', 'À bientôt.'],
+            closed: ['La réunion est terminée', 'Chacun a été prévenu.'],
+            over: ['Merci, la réunion est terminée', 'L\'organisateur a terminé la réunion. À bientôt.'],
             refused: ['Vous n\'avez pas été admis', 'L\'organisateur n\'a pas accepté votre demande de participation.'],
             removed: ['Vous avez été retiré de la réunion', 'L\'organisateur vous a retiré de cette réunion.'],
             gone: ['La réunion est terminée', 'Cette réunion n\'est plus disponible.'],
         }[reason] || ['Vous avez quitté la réunion', ''];
         $('[data-ended-title]').textContent = texts[0];
         $('[data-ended-text]').textContent = texts[1];
-        $('[data-rejoin]').hidden = reason === 'refused' || reason === 'removed' || reason === 'gone';
+        // Revenir : seulement après être parti soi-même, la réunion continue peut-être.
+        $('[data-rejoin]').hidden = reason !== 'left';
         show('ended');
+        $('[data-ended-title]').focus();
+
+        if (organizer) {
+            if (!summary) {
+                const res = await leaving;
+                summary = res && res.status === 200 ? (await res.json().catch(() => ({}))).summary : null;
+            }
+            renderSummary(summary);
+        }
+    }
+
+    /** Écran de fin de l'organisateur : durée et temps passé par chacun. */
+    function renderSummary(summary) {
+        const box = $('[data-summary]');
+        if (!box || !summary) return;
+        $('[data-summary-duration]').textContent = `Durée : ${durationText(summary.duration_seconds)}`;
+        $('[data-summary-people]').replaceChildren(...(summary.participants || []).map((p) => {
+            const li = document.createElement('li');
+            const name = document.createElement('span');
+            name.textContent = p.name;
+            if (isOrganizer(p.role)) {
+                const role = document.createElement('small');
+                role.textContent = roleLabel(p.role);
+                name.append(role);
+            }
+            const time = document.createElement('span');
+            time.className = 'text-white-50';
+            time.textContent = durationText(p.seconds);
+            li.append(name, time);
+            return li;
+        }));
+        box.hidden = false;
+    }
+
+    function durationText(seconds) {
+        const s = Math.max(0, Number(seconds) || 0);
+        if (s < 60) return 'moins d\'une minute';
+        const minutes = Math.round(s / 60);
+        if (minutes < 60) return `${minutes} min`;
+        return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
+    }
+
+    /** « Terminer pour tous » : chacun voit « la réunion est terminée ». */
+    async function endForAll() {
+        if (!confirm('Terminer la réunion pour tous les participants ?')) return;
+        await saveNotes(true);
+        const res = await api(cfg.endpoints.action, { action: 'end' }).catch(() => null);
+        if (!res || !res.ok) return toast('Action impossible : vérifiez votre connexion.');
+        const data = await res.json().catch(() => ({}));
+        end('closed', data.summary || null);
     }
 
     async function keepAwake() {
@@ -1020,6 +1078,7 @@
     $('[data-name]').addEventListener('input', () => updateLocalTile());
     $$('[data-leave]').forEach((b) => b.addEventListener('click', () => end('left')));
     $('[data-rejoin]').addEventListener('click', () => location.reload());
+    $('[data-end-all]')?.addEventListener('click', endForAll);
     $$('[data-open-panel]').forEach((b) => b.addEventListener('click', () => openPanel(b.dataset.openPanel)));
     $('[data-panel-close]').addEventListener('click', closePanel);
     $('[data-notes]')?.addEventListener('input', notesChanged);
