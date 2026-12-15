@@ -17,8 +17,9 @@ class Signal extends Model
     // file : fichier partagé ou retiré (créé par le serveur) ; caption : ligne de sous-titres (à tous, seulement
     // d'un participant qui a accepté la transcription, quand l'organisateur a activé les sous-titres) ;
     // action : liste des liens de ZUKO mise à jour pendant la réunion (aux organisateurs, créé par le serveur).
+    // board : tableau blanc (traits, annulation, tout effacer, ouverture), vérifié et refait par App\Services\Whiteboard.
     // Sans expéditeur (from_participant_id nul) : envoyé par ZUKO via l'API, lu par tous les destinataires.
-    public const TYPES = ['description', 'candidate', 'chat', 'mute', 'push', 'reaction', 'lower', 'poll', 'file', 'caption', 'action'];
+    public const TYPES = ['description', 'candidate', 'chat', 'mute', 'push', 'reaction', 'lower', 'poll', 'file', 'caption', 'action', 'board'];
 
     /** Envoyés seulement par le serveur : refusés quand un navigateur les envoie lui-même. */
     public const SERVER_ONLY = ['push', 'lower', 'poll', 'file', 'action'];

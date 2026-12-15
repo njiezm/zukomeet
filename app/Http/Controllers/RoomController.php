@@ -6,6 +6,7 @@ use App\Models\Participant;
 use App\Models\Room;
 use App\Services\IceServers;
 use App\Services\MeetingLifecycle;
+use App\Services\MeetingRecording;
 use App\Support\ZukoUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -69,6 +70,8 @@ class RoomController extends Controller
                 'transcript' => $room->sendsEvents(),
                 // Liens de ZUKO : seulement pour l'organisateur et l'équipe (jamais envoyés aux invités).
                 'actions' => $organizer ? $room->organizerActions() : [],
+                // Enregistrement en cours : annoncé avant même d'entrer (nom de la personne et heure de début).
+                'recording' => ($rec = app(MeetingRecording::class)->state($room)) === null ? null : ['by' => $rec['by'], 'since' => $rec['since']],
                 'endpoints' => [
                     'join' => route('rooms.join', $room),
                     'sync' => url('/api/salle/'.$room->code.'/sync'),
@@ -78,6 +81,8 @@ class RoomController extends Controller
                     'poll' => url('/api/salle/'.$room->code.'/sondage'),
                     'files' => url('/api/salle/'.$room->code.'/fichiers'),
                     'captions' => url('/api/salle/'.$room->code.'/sous-titres'),
+                    'board' => url('/api/salle/'.$room->code.'/tableau'),
+                    'recording' => url('/api/salle/'.$room->code.'/enregistrement'),
                 ],
             ],
         ]);

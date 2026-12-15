@@ -6,8 +6,10 @@ use App\Models\Signal;
 use App\Services\Backup\DatabaseBackup;
 use App\Services\Health\Heartbeat;
 use App\Services\MeetingLifecycle;
+use App\Services\MeetingRecording;
 use App\Services\MeetingTranscript;
 use App\Services\RoomFiles;
+use App\Services\Whiteboard;
 use App\Services\ZukoEvents;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -42,6 +44,14 @@ Artisan::command('zukomeet:transcriptions', function (MeetingTranscript $transcr
         $this->info("{$done['lines']} ligne(s) de sous-titres et {$done['events']} compte(s) rendu(s) non remis de plus de ".MeetingTranscript::KEEP_DAYS.' jours effacés.');
     }
 })->purpose('Effacer les sous-titres gardés depuis plus de 7 jours (jamais envoyés à ZUKO)');
+
+Artisan::command('zukomeet:tableau', function (Whiteboard $board, MeetingRecording $recording) {
+    $strokes = $board->purgeExpired();
+    $reset = $recording->resetStale();
+    if ($strokes + $reset > 0) {
+        $this->info("{$strokes} trait(s) de tableau blanc de plus de ".Whiteboard::KEEP_HOURS." h effacé(s), {$reset} enregistrement(s) affiché(s) sans organisateur remis à zéro.");
+    }
+})->purpose('Effacer les vieux traits du tableau blanc et les états d\'enregistrement abandonnés');
 
 Artisan::command('zukomeet:battement', function (Heartbeat $heartbeat) {
     $heartbeat->beat(Heartbeat::SCHEDULER);
@@ -107,5 +117,6 @@ Schedule::command('zukomeet:evenements')->everyMinute()->withoutOverlapping(5);
 Schedule::command('zukomeet:nettoyer')->daily();
 Schedule::command('zukomeet:fichiers')->hourly()->withoutOverlapping(30);
 Schedule::command('zukomeet:transcriptions')->hourly();
+Schedule::command('zukomeet:tableau')->hourly();
 Schedule::command('zukomeet:sauvegarder')->dailyAt((string) config('zukomeet.backup.time'))
     ->timezone((string) config('zukomeet.backup.timezone'))->withoutOverlapping(60);
