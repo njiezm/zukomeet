@@ -115,7 +115,20 @@
             setStatus(mic, 'bad', mediaError(error) || 'Aucun micro trouvé. Branchez un casque ou un micro, puis rechargez la page.');
             record('mic', 'bad');
         }
+        showPermissionHelp(!cam || !track ? error : null);
         await fillDevices();
+        window.ZukoMateriel?.fillOutputs();
+    }
+
+    /** Accès refusé ou matériel occupé : bandeau « Comment autoriser ? » (aide selon le navigateur, puis « Réessayer »). */
+    function showPermissionHelp(error) {
+        const box = $('[data-permission]');
+        const help = window.ZukoMateriel;
+        const show = !!help && !!error && help.isPermissionError(error);
+        box.hidden = !show;
+        if (!show) return;
+        $('[data-permission-text]').textContent = mediaError(error) || 'La caméra ou le micro sont bloqués.';
+        $('[data-permission-help]').onclick = () => help.permissionHelp({ error, retry: startDevices });
     }
 
     async function fillDevices() {
@@ -176,8 +189,21 @@
 
     /* ---------- Haut-parleur ---------- */
 
-    /** Petite mélodie de trois notes, fabriquée dans le navigateur (aucun fichier à charger). */
+    /** Son de test sur la sortie choisie (zukomeet-materiel.js) ; sinon, mélodie jouée ici sur la sortie par défaut. */
     function playTestSound() {
+        const box = $('[data-check="speaker"]');
+        if (window.ZukoMateriel) {
+            window.ZukoMateriel.playTest().then(() => {
+                $('[data-heard]').hidden = false;
+                setStatus(box, 'wait', 'Le son vient d\'être joué.');
+            }).catch(playMelody);
+            return;
+        }
+        playMelody();
+    }
+
+    /** Petite mélodie de trois notes, fabriquée dans le navigateur (aucun fichier à charger). */
+    function playMelody() {
         const c = audioContext();
         const box = $('[data-check="speaker"]');
         if (!c) {
@@ -309,6 +335,8 @@
         startDevices();
     });
     $('[data-play]').addEventListener('click', playTestSound);
+    // Choix de la sortie audio (gardé pour les réunions) : rejoue le son sur la nouvelle sortie.
+    window.ZukoMateriel?.bindSpeakers({ onChange: () => { if (!$('[data-heard]').hidden) playTestSound(); } });
     $('[data-heard-yes]').addEventListener('click', () => answerHeard(true));
     $('[data-heard-no]').addEventListener('click', () => answerHeard(false));
     $('[data-network-again]').addEventListener('click', checkNetwork);
