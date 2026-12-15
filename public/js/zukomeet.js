@@ -78,6 +78,73 @@
         toastTimer = setTimeout(() => { el.hidden = true; }, action ? 9000 : 3500);
     }
 
+    /* ---------- Fenêtres (jamais d'alert, confirm ou prompt du navigateur) ---------- */
+
+    /** Ouvre une fenêtre .zm-push : Échap et le clic à côté la ferment, le focus revient ensuite au bouton d'origine. */
+    function openDialog(el, { focus, onClose } = {}) {
+        const back = document.activeElement;
+        el.hidden = false;
+        const close = () => {
+            if (el.hidden) return;
+            el.hidden = true;
+            el.removeEventListener('keydown', onKey);
+            el.removeEventListener('click', onBackdrop);
+            onClose?.();
+            back?.focus?.();
+        };
+        const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+            if (e.key !== 'Tab') return;
+            // Le focus reste dans la fenêtre.
+            const items = [...el.querySelectorAll('button, a[href], textarea, input, select')].filter((x) => !x.hidden && !x.disabled && x.offsetParent !== null);
+            if (!items.length) return;
+            const first = items[0], last = items[items.length - 1];
+            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        };
+        const onBackdrop = (e) => { if (e.target === el) close(); };
+        el.addEventListener('keydown', onKey);
+        el.addEventListener('click', onBackdrop);
+        (focus || el.querySelector('button'))?.focus();
+        return close;
+    }
+
+    /** Confirmation dans une fenêtre ZUKO : renvoie true si l'utilisateur confirme. */
+    function ask({ title, text = '', yes = 'Confirmer', danger = true }) {
+        const el = $('[data-ask]');
+        $('[data-ask-title]', el).textContent = title;
+        $('[data-ask-text]', el).textContent = text;
+        $('[data-ask-text]', el).hidden = !text;
+        const yesBtn = $('[data-ask-yes]', el);
+        yesBtn.textContent = yes;
+        yesBtn.className = `btn btn-lg ${danger ? 'btn-danger' : 'btn-zm'}`;
+        return new Promise((resolve) => {
+            let answer = false;
+            const close = openDialog(el, { focus: $('[data-ask-no]', el), onClose: () => resolve(answer) });
+            yesBtn.onclick = () => { answer = true; close(); };
+            $('[data-ask-no]', el).onclick = () => close();
+        });
+    }
+
+    /** Copie un texte ; sans presse-papiers (ancien navigateur, page non sécurisée) : méthode de secours. */
+    async function copyText(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch (e) {
+            const area = document.createElement('textarea');
+            area.value = text;
+            area.setAttribute('readonly', '');
+            area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+            document.body.append(area);
+            area.select();
+            let ok = false;
+            try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+            area.remove();
+            return ok;
+        }
+    }
+
     function initials(name) {
         return (name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
     }
@@ -645,12 +712,70 @@
     const grid = $('[data-grid]');
     const template = $('[data-tile-template]');
 
+    /* Zoom à deux doigts sur une présentation (téléphone, tablette) : l'image grossit dans sa tuile,
+       sans agrandir la page (plus de défilement horizontal). Un doigt déplace l'image zoomée. */
+    const zooms = new WeakMap();
+
+    function resetZoom(tile) {
+        const z = zooms.get(tile);
+        if (z) { z.scale = 1; z.x = 0; z.y = 0; z.dist = 0; }
+        const video = tile.querySelector('video');
+        if (video) video.style.transform = '';
+        tile.classList.remove('is-zoomed');
+    }
+
+    function applyZoom(tile, z) {
+        const r = tile.getBoundingClientRect();
+        const maxX = (r.width * (z.scale - 1)) / 2;
+        const maxY = (r.height * (z.scale - 1)) / 2;
+        z.x = Math.max(-maxX, Math.min(maxX, z.x));
+        z.y = Math.max(-maxY, Math.min(maxY, z.y));
+        tile.querySelector('video').style.transform = z.scale > 1 ? `translate(${z.x}px, ${z.y}px) scale(${z.scale})` : '';
+        tile.classList.toggle('is-zoomed', z.scale > 1);
+    }
+
+    function enableZoom(tile) {
+        const z = { scale: 1, x: 0, y: 0, dist: 0, base: 1, pts: new Map() };
+        zooms.set(tile, z);
+        tile.addEventListener('pointerdown', (e) => {
+            if (e.pointerType !== 'touch' || !tile.classList.contains('is-screen')) return;
+            z.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        });
+        tile.addEventListener('pointermove', (e) => {
+            const prev = z.pts.get(e.pointerId);
+            if (!prev) return;
+            z.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (z.pts.size === 2) {
+                const [a, b] = [...z.pts.values()];
+                const dist = Math.hypot(a.x - b.x, a.y - b.y);
+                if (!z.dist) { z.dist = dist; z.base = z.scale; return; }
+                z.scale = Math.max(1, Math.min(4, z.base * dist / z.dist));
+                if (z.scale === 1) { z.x = 0; z.y = 0; }
+            } else if (z.pts.size === 1 && z.scale > 1) {
+                z.x += e.clientX - prev.x;
+                z.y += e.clientY - prev.y;
+            } else {
+                return;
+            }
+            applyZoom(tile, z);
+        });
+        const up = (e) => { z.pts.delete(e.pointerId); if (z.pts.size < 2) z.dist = 0; };
+        tile.addEventListener('pointerup', up);
+        tile.addEventListener('pointercancel', up);
+    }
+
     function createTile(id) {
         const tile = template.content.firstElementChild.cloneNode(true);
         tile.dataset.id = id;
         tile.style.setProperty('--zm-avatar', avatarColor(id));
         tile.querySelector('.zm-tile-pin').addEventListener('click', () => pin(state.pinned === id ? null : id, true));
-        tile.addEventListener('dblclick', () => pin(state.pinned === id ? null : id, true));
+        tile.addEventListener('dblclick', () => {
+            // Double appui sur une présentation zoomée : retour à la taille normale ; en plein écran : on en sort.
+            if (tile.classList.contains('is-zoomed')) return resetZoom(tile);
+            if (document.fullscreenElement === tile) return document.exitFullscreen().catch(() => {});
+            pin(state.pinned === id ? null : id, true);
+        });
+        enableZoom(tile);
         grid.append(tile);
         layout();
         return tile;
@@ -680,6 +805,7 @@
         const hasVideo = (p.media.video || p.media.screen) && videoTrack && !videoTrack.muted;
         tile.classList.toggle('no-video', !hasVideo);
         tile.classList.toggle('is-screen', !!p.media.screen);
+        if (!p.media.screen) resetZoom(tile);
         tile.querySelector('.zm-tile-avatar span').textContent = initials(p.name);
         tile.querySelector('.zm-tile-name span').textContent = p.name + (isOrganizer(p.role) ? ` · ${roleLabel(p.role).toLowerCase()}` : '') + (p.media.screen ? ' · présente' : '');
         tile.querySelector('.zm-muted').hidden = p.media.audio;
@@ -781,8 +907,8 @@
             if (isOrganizer() && p.id !== state.me) {
                 if (p.media.hand) li.append(iconButton('fa-hand', `Baisser la main de ${p.name}`, () => hostAction('lower', p.id)));
                 if (p.media.audio) li.append(iconButton('fa-microphone-slash', `Couper le micro de ${p.name}`, () => hostAction('mute', p.id)));
-                li.append(iconButton('fa-user-xmark', `Retirer ${p.name} de la réunion`, () => {
-                    if (confirm(`Retirer ${p.name} de la réunion ?`)) hostAction('remove', p.id);
+                li.append(iconButton('fa-user-xmark', `Retirer ${p.name} de la réunion`, async () => {
+                    if (await ask({ title: `Retirer ${p.name} de la réunion ?`, text: 'Cette personne quitte l\'appel tout de suite.', yes: 'Retirer' })) hostAction('remove', p.id);
                 }));
             }
             return li;
@@ -1257,8 +1383,8 @@
             text.append(name, meta);
             li.append(icon, text, iconButton('fa-download', `Télécharger ${f.name}`, () => downloadFile(f)));
             if (f.mine || isOrganizer()) {
-                li.append(iconButton('fa-trash-can', `Retirer ${f.name}`, () => {
-                    if (confirm(`Retirer « ${f.name} » pour tous les participants ?`)) removeFile(f);
+                li.append(iconButton('fa-trash-can', `Retirer ${f.name}`, async () => {
+                    if (await ask({ title: `Retirer « ${f.name} » ?`, text: 'Le fichier disparaît pour tous les participants.', yes: 'Retirer le fichier' })) removeFile(f);
                 }));
             }
             li.querySelectorAll('.btn-link').forEach((b) => b.classList.replace('text-white-50', 'text-secondary'));
@@ -1834,7 +1960,7 @@
         kick();
         loadPoll();
         if (isOrganizer() && state.people.size === 0) {
-            toast('Vous êtes seul pour l\'instant. Envoyez le lien aux participants.', { label: 'Copier le lien', run: copyLink });
+            toast('Vous êtes seul pour l\'instant. Invitez les participants.', { label: 'Message d\'invitation', run: openInvite });
         }
     }
 
@@ -1927,7 +2053,7 @@
 
     /** « Terminer pour tous » : chacun voit « la réunion est terminée ». */
     async function endForAll() {
-        if (!confirm('Terminer la réunion pour tous les participants ?')) return;
+        if (!await ask({ title: 'Terminer la réunion pour tous ?', text: 'Tous les participants quittent l\'appel. Vos notes sont enregistrées.', yes: 'Terminer pour tous' })) return;
         await saveNotes(true);
         const res = await api(cfg.endpoints.action, { action: 'end' }).catch(() => null);
         if (!res || !res.ok) return toast('Action impossible : vérifiez votre connexion.');
@@ -1939,12 +2065,64 @@
         try { state.wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { /* refusé */ }
     }
 
-    async function copyLink() {
-        try {
-            await navigator.clipboard.writeText(cfg.url);
-            toast('Lien copié : collez-le dans un message aux participants.');
-        } catch (e) {
-            prompt('Lien de la réunion :', cfg.url);
+    /* ---------- Message d'invitation ---------- */
+
+    function whenText() {
+        if (!cfg.startsAt) return '';
+        const d = new Date(cfg.startsAt);
+        if (Number.isNaN(d.getTime()) || d.getTime() < Date.now() - 3 * 3600 * 1000) return '';
+        const day = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(d);
+        const hour = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(d).replace(':', ' h ');
+        return ` le ${day} à ${hour}`;
+    }
+
+    function inviteMessage() {
+        const me = ($('[data-name]').value || '').trim();
+        const organizer = isOrganizer();
+        const lines = [
+            'Bonjour,',
+            '',
+            organizer
+                ? `Je vous invite à la réunion en visio « ${cfg.title} »${whenText()}.`
+                : `Vous êtes invité(e) à la réunion en visio « ${cfg.title} »${whenText()}${cfg.hostName ? `, organisée par ${cfg.hostName}` : ''}.`,
+            '',
+            'Pour la rejoindre, ouvrez ce lien :',
+            cfg.url,
+            '',
+            'Rien à installer : le lien s\'ouvre dans votre navigateur (Chrome, Safari, Edge ou Firefox), sur ordinateur, tablette ou téléphone. Pensez à autoriser le micro et la caméra.',
+        ];
+        if (me) lines.push('', 'À tout à l\'heure,', me);
+        return lines.join('\n');
+    }
+
+    function refreshInviteLinks() {
+        const text = $('[data-invite-text]').value;
+        const subject = `Invitation : ${cfg.title}`;
+        $('[data-invite-whatsapp]').href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+        // « sms:?&body= » fonctionne sur Android comme sur iPhone.
+        $('[data-invite-sms]').href = `sms:?&body=${encodeURIComponent(text)}`;
+        $('[data-invite-mail]').href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
+    }
+
+    function openInvite() {
+        const area = $('[data-invite-text]');
+        // Le texte modifié reste tant que la page est ouverte.
+        if (!area.dataset.edited) area.value = inviteMessage();
+        refreshInviteLinks();
+        closeInvite = openDialog($('[data-invite]'), { focus: $('[data-invite-copy]'), onClose: () => { closeInvite = null; } });
+    }
+    let closeInvite = null;
+
+    async function copyInvite(what) {
+        const area = $('[data-invite-text]');
+        const ok = await copyText(what === 'link' ? cfg.url : area.value);
+        if (ok) {
+            toast(what === 'link' ? 'Lien copié.' : 'Message copié : collez-le dans un e-mail, un SMS ou WhatsApp.');
+        } else {
+            // Copie refusée par le navigateur : le texte est sélectionné, il suffit de le copier.
+            area.focus();
+            area.select();
+            toast('Copie automatique impossible : le texte est sélectionné, copiez-le (appui long ou Ctrl+C).');
         }
     }
 
@@ -2005,14 +2183,55 @@
     $$('[data-open-panel]').forEach((b) => b.addEventListener('click', () => openPanel(b.dataset.openPanel)));
     $('[data-panel-close]').addEventListener('click', closePanel);
     $('[data-notes]')?.addEventListener('input', notesChanged);
-    $('[data-copy-link]').addEventListener('click', copyLink);
+    $('[data-invite-open]').addEventListener('click', openInvite);
+    $('[data-invite-text]').addEventListener('input', (e) => { e.target.dataset.edited = '1'; refreshInviteLinks(); });
+    $('[data-invite-copy]').addEventListener('click', () => copyInvite('message'));
+    $('[data-invite-link]').addEventListener('click', () => copyInvite('link'));
+    $('[data-invite-reset]').addEventListener('click', () => {
+        const area = $('[data-invite-text]');
+        delete area.dataset.edited;
+        area.value = inviteMessage();
+        refreshInviteLinks();
+    });
+    $('[data-invite-close]').addEventListener('click', () => closeInvite?.());
     if (navigator.share) {
-        const share = $('[data-share-link]');
+        const share = $('[data-invite-share]');
         share.hidden = false;
-        share.addEventListener('click', () => navigator.share({ title: cfg.title, text: 'Rejoignez la réunion ZUKO Meet', url: cfg.url }).catch(() => {}));
+        share.addEventListener('click', () => navigator.share({ title: `Invitation : ${cfg.title}`, text: $('[data-invite-text]').value }).catch(() => {}));
     }
-    $('[data-fullscreen]').addEventListener('click', () => {
-        document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
+
+    /* Plein écran : la présentation (ou la tuile en grand) si elle existe, sinon toute la réunion.
+       iPhone : seule une vidéo peut passer en plein écran (lecteur du système). */
+    function fullscreenTarget() {
+        const tiles = $$('.zm-tile', grid);
+        return tiles.find((t) => t.classList.contains('is-pinned')) || tiles.find((t) => t.classList.contains('is-screen')) || null;
+    }
+    const canFullscreen = !!document.fullscreenEnabled || !!document.webkitFullscreenEnabled;
+    const fsButton = $('[data-fullscreen]');
+    if (!canFullscreen && !('webkitEnterFullscreen' in document.createElement('video'))) fsButton.closest('li').hidden = true;
+    fsButton.addEventListener('click', () => {
+        const current = document.fullscreenElement || document.webkitFullscreenElement;
+        if (current) {
+            (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {});
+            return;
+        }
+        const tile = fullscreenTarget();
+        if (!canFullscreen) {
+            // iPhone : la vidéo en grand passe en plein écran dans le lecteur du système.
+            const video = (tile || $('.zm-tile', grid))?.querySelector('video');
+            if (video?.webkitEnterFullscreen) { try { video.webkitEnterFullscreen(); } catch (e) { toast('Plein écran indisponible sur cet appareil.'); } }
+            return;
+        }
+        const el = tile || app;
+        const req = el.requestFullscreen || el.webkitRequestFullscreen;
+        Promise.resolve(req?.call(el)).catch(() => toast('Plein écran indisponible sur cet appareil.'));
+    });
+    // Libellé du menu à jour ; en sortant du plein écran, la présentation revient à sa taille.
+    document.addEventListener('fullscreenchange', () => {
+        const on = !!document.fullscreenElement;
+        fsButton.lastChild.textContent = on ? 'Quitter le plein écran' : 'Plein écran';
+        fsButton.querySelector('i').className = `fa-solid ${on ? 'fa-compress' : 'fa-expand'} me-2`;
+        if (!on) $$('.zm-tile', grid).forEach(resetZoom);
     });
     $('[data-toggle-layout]').addEventListener('click', () => {
         const others = [...state.peers.keys()];
