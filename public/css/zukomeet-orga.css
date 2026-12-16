@@ -16,13 +16,13 @@
 .zm-orga-tools { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 .zm-orga-tools .btn { flex: 1 1 auto; min-width: 0; white-space: normal; }
 
-/* Fiche client. */
-.zm-context-title { font-size: 1.05rem; font-weight: 800; color: #fff; margin-bottom: .75rem; overflow-wrap: anywhere; }
+/* Fiche client (panneau latéral à fond blanc : texte foncé). */
+.zm-context-title { font-size: 1.05rem; font-weight: 800; color: #1b2738; margin-bottom: .75rem; overflow-wrap: anywhere; }
 .zm-context-lines { margin: 0 0 1rem; }
-.zm-context-lines > div { padding: .45rem 0; border-top: 1px solid #2a3c57; min-width: 0; }
+.zm-context-lines > div { padding: .45rem 0; border-top: 1px solid #e6ebf2; min-width: 0; }
 .zm-context-lines > div:first-child { border-top: 0; }
-.zm-context-lines dt { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 800; color: #9fb0c7; }
-.zm-context-lines dd { margin: 0; color: #fff; overflow-wrap: anywhere; white-space: pre-line; }
+.zm-context-lines dt { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 800; color: #6b7a90; }
+.zm-context-lines dd { margin: 0; color: #1b2738; overflow-wrap: anywhere; white-space: pre-line; }
 
 /* Fin côté invité : prochain rendez-vous (texte long sur petit écran : retour à la ligne). */
 [data-next-booking] { max-width: 100%; white-space: normal; }
